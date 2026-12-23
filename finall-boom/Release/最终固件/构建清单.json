@@ -1,0 +1,92 @@
+{
+  "iteration": "2026-12-10",
+  "game_source": "game",
+  "screen_source": "screen-test",
+  "note": "Screen game enabled in direct and both FUAH/NO_FUAH A/B targets. No device was flashed.",
+  "firmware": [
+    {
+      "file": "Release/最终固件/主板直烧_NO_FUAH/boom_gd32f407.hex",
+      "size": 171591,
+      "sha256": "d7e043482f59a01311bc66bfdf549477adf9010f45d8208e82bb268472e88ab6",
+      "base": "0x08000000"
+    },
+    {
+      "file": "Release/最终固件/主板直烧_NO_FUAH/boom_gd32f407.bin",
+      "size": 60992,
+      "sha256": "6cba9df1409bd280cc274f94aeefd81c270a41dba0e890b267c80ef72e8d55ce",
+      "base": "0x08000000"
+    },
+    {
+      "file": "Release/最终固件/NO_FUAH_APP_A/NO_LOCK_IAP_A.hex",
+      "size": 174500,
+      "sha256": "0e9584b9f152f01edfb918936e2545787df76cc533bdaa2fbd24ac4aa3bc3069",
+      "base": "0x08020000"
+    },
+    {
+      "file": "Release/最终固件/NO_FUAH_APP_A/NO_LOCK_IAP_A.bin",
+      "size": 62024,
+      "sha256": "ea1c3aa290961410d91689a319dbc6f5743ff113cb987eb539daa661e9da0ebf",
+      "base": "0x08020000"
+    },
+    {
+      "file": "Release/最终固件/NO_FUAH_APP_B/NO_LOCK_IAP_B.hex",
+      "size": 174508,
+      "sha256": "9d5dc68b85bd89430c70b07a48eed6a5ef0caad33cc0a7359ee863584b9fd957",
+      "base": "0x08060000"
+    },
+    {
+      "file": "Release/最终固件/NO_FUAH_APP_B/NO_LOCK_IAP_B.bin",
+      "size": 62028,
+      "sha256": "1cb9c16ead38edbeb26a2857ab2414aeb94f91dbd934a1ef58288c85d549241b",
+      "base": "0x08060000"
+    },
+    {
+      "file": "Release/最终固件/FUAH_APP_A/IAP_A.hex",
+      "size": 183042,
+      "sha256": "e578ec1612cd115f7882efee005b4b5e4dba1b05bd06239e69f6ec356f2e3e4a",
+      "base": "0x08020000"
+    },
+    {
+      "file": "Release/最终固件/FUAH_APP_A/IAP_A.bin",
+      "size": 65060,
+      "sha256": "4ecfe09cd7dca92a69cad97531240a04cb12975e4da6332d418b2b5329bdaf12",
+      "base": "0x08020000"
+    },
+    {
+      "file": "Release/最终固件/FUAH_APP_B/IAP_B.hex",
+      "size": 183050,
+      "sha256": "885efeb9fd8ea2cac8b266e6f82f82f5015b48648a3cb4cff713aba70db9c8de",
+      "base": "0x08060000"
+    },
+    {
+      "file": "Release/最终固件/FUAH_APP_B/IAP_B.bin",
+      "size": 65064,
+      "sha256": "6f0fbd92ae8152494661a2091cfc74a490a5140855b1998efdac6ce951dc1c26",
+      "base": "0x08060000"
+    },
+    {
+      "file": "Release/最终固件/BOOT_DEV/BOOM_BOOT_DEV.hex",
+      "size": 75230,
+      "sha256": "8a912882578d27c1ba4c462633087ed1fb22fa83b2acdfac5dbb9127a1796070",
+      "base": "0x08000000"
+    },
+    {
+      "file": "Release/最终固件/BOOT_DEV/BOOM_BOOT_DEV.bin",
+      "size": 26728,
+      "sha256": "7e0b11004509e92cfb8f77a7edf0712147b6ba24d131d595b3264830c264f3e3",
+      "base": "0x08000000"
+    },
+    {
+      "file": "Release/最终固件/BOOT_PROD/BOOM_BOOT_PROD.hex",
+      "size": 73925,
+      "sha256": "71265eef7434c60762e2711dce0699a142f036bc6c91ac27c3036ab7885062f6",
+      "base": "0x08000000"
+    },
+    {
+      "file": "Release/最终固件/BOOT_PROD/BOOM_BOOT_PROD.bin",
+      "size": 26264,
+      "sha256": "48a1f0da1de36065bfd4c2f248bcebe354393405b616410d4dee1e6284b22c26",
+      "base": "0x08000000"
+    }
+  ]
+}
