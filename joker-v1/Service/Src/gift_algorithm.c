@@ -3,8 +3,10 @@
  *
  * 正账可返额度按 C3×现场返奖率-C4-D 计算，不另存普通抽奖余额；
  * 已派奖励由C4按实际币数全额扣除，不再乘一次返奖率后重复进入预算。
- * 负账时每次成功押分立即按降低后的返奖率补入独立 E 池，
- * C3-C4 回到非负时清空 E 池。普通币奖在预算内按10、5、3币顺序选择。
+ * 当 C3×P3-C4-D-待结算奖为负时进入 E 池；每次成功押分立即按
+ * (P3-P15)% 补入独立 E 池，该经营预算恢复非负时结束本段 E 池。
+ * 无底灯时普通币奖仍按10、5、3币顺序选择；已有底灯时，
+ * 可在普通预算内抽1~3盏小送灯，或直接送3/5/10币。
  * 正账时每累计P17个押币，从普通预算C22转1币入大奖池D；
  * 负账押分不累计D池进度，普通预算不足1币时延后转入。D池达到P16即抽取
  * 5/6/7连线，概率分别为90/175、55/175、30/175，不另设空档。池内余额仍必须
@@ -94,7 +96,7 @@ static uint64_t s_recovery_pool_scaled;          /* 负账池余额，单位：�
 static uint32_t s_major_pool;                    /* 大奖池余额，单位：币 */
 static uint32_t s_major_draw_pending;            /* 待从C22转入D池的币数 */
 static uint16_t s_major_draw_remainder;          /* 正账押分对P17取余 */
-static uint8_t s_recovery;                       /* C3-C4 为负标志，无量纲 */
+static uint8_t s_recovery;                       /* 经营预算 C3×P3-C4-D-待结算奖为负 */
 static uint8_t s_effective_percent;              /* 当前比例，单位：% */
 static uint8_t s_budget_dirty;                   /* 本轮押分预算尚未配对持久化 */
 static uint64_t s_recovery_funded_scaled;
@@ -442,6 +444,27 @@ static int64_t GiftAlgorithm_GetBalance(const Account_Data *account)
            (int64_t)Account_GetAwardSinceEpoch(account);
 }
 
+/**
+ * @brief  计算老板口径的原始C池差额，不在0处截断
+ * @param  account 输入账本快照；不得为 NULL
+ * @retval 正数为普通C池剩余，负数为应进入E池，单位：百万分之一币
+ * @note   等价于 A-B-D-M-待结算奖，其中 M=A×(1-P3)。
+ */
+static int64_t GiftAlgorithm_GetNormalGapScaled(const Account_Data *account)
+{
+    uint8_t percent = GiftAlgorithm_GetConfiguredPercent(0U);
+    uint64_t earned_scaled =
+        (uint64_t)Account_GetStakeSinceEpoch(account) * percent *
+        (GIFT_ALGORITHM_BUDGET_SCALE / 100U);
+    uint64_t committed_scaled =
+        ((uint64_t)Account_GetAwardSinceEpoch(account) + s_major_pool +
+         account->game_score) * GIFT_ALGORITHM_BUDGET_SCALE;
+
+    if (earned_scaled >= committed_scaled)
+        return (int64_t)(earned_scaled - committed_scaled);
+    return -(int64_t)(committed_scaled - earned_scaled);
+}
+
 /* E池只由有据可查的累计补入减累计扣款产生，不能只相信可变余额。
  * 总补入不能超过本负账段实际押分，扣款不能超过总补入。异常时拒绝使用。 */
 static uint64_t GiftAlgorithm_RecoveryAvailable(void)
@@ -471,7 +494,7 @@ static uint32_t GiftAlgorithm_UpdateBudget(const Account_Data *account)
 {
     uint32_t stake = Account_GetStakeSinceEpoch(account); // 当前 C3，单位：币
     uint32_t delta = 0U;                           // 本次新增押分，单位：币
-    int64_t balance = GiftAlgorithm_GetBalance(account); // C3-C4，单位：币
+    int64_t normal_gap_scaled;                    // C3×P3-C4-D-待结算奖
 
     if (stake < s_last_stake)
     {
@@ -484,8 +507,9 @@ static uint32_t GiftAlgorithm_UpdateBudget(const Account_Data *account)
     }
 
     delta = stake - s_last_stake;
+    normal_gap_scaled = GiftAlgorithm_GetNormalGapScaled(account);
 
-    if (balance < 0)
+    if (normal_gap_scaled < 0)
     {
         if (s_recovery == 0U)
         {
@@ -559,23 +583,11 @@ void GiftAlgorithm_Task(void)
  */
 static uint64_t GiftAlgorithm_GetAvailableScaled(const Account_Data *account)
 {
-    int64_t balance = GiftAlgorithm_GetBalance(account); // C3-C4，单位：币
-    uint8_t percent = GiftAlgorithm_GetConfiguredPercent(0U); // 正账返奖率，单位：%
-    uint32_t stake = Account_GetStakeSinceEpoch(account); // 当前C3，单位：币
-    uint32_t award = Account_GetAwardSinceEpoch(account); // 当前C4，单位：币
-    uint64_t earned_scaled;                      // C3按P3形成的累计预算，单位：百万分之一币
-    uint64_t committed_scaled;                   // C4与D已占用预算，单位：百万分之一币
+    int64_t normal_gap_scaled;
 
-    if (balance < 0)
-    {
-        return GiftAlgorithm_RecoveryAvailable();
-    }
-    earned_scaled = (uint64_t)stake * percent *
-        (GIFT_ALGORITHM_BUDGET_SCALE / 100U);
-    committed_scaled = ((uint64_t)award + s_major_pool) *
-        GIFT_ALGORITHM_BUDGET_SCALE;
-    return (earned_scaled > committed_scaled) ?
-        (earned_scaled - committed_scaled) : 0U;
+    if (s_recovery != 0U) return GiftAlgorithm_RecoveryAvailable();
+    normal_gap_scaled = GiftAlgorithm_GetNormalGapScaled(account);
+    return (normal_gap_scaled > 0) ? (uint64_t)normal_gap_scaled : 0U;
 }
 
 /**
@@ -591,10 +603,10 @@ static void GiftAlgorithm_FundMajorPool(const Account_Data *account,
     uint64_t total;
     uint64_t newly_due;
     uint64_t available;
+    uint64_t new_stake_credit_scaled;
     uint32_t transfer;
-    int64_t balance = GiftAlgorithm_GetBalance(account);
-
-    if (balance < 0)
+    int64_t normal_gap_scaled;
+    if (s_recovery != 0U)
     {
         return;
     }
@@ -603,8 +615,13 @@ static void GiftAlgorithm_FundMajorPool(const Account_Data *account,
     {
         interval = SETTING_MAJOR_POOL_STAKE_DEFAULT;
     }
-    /* 新押分若刚好填平亏空，本次不算正账押分。 */
-    if ((new_stake != 0U) && ((balance - (int64_t)new_stake) >= 0))
+    /* 新押分若刚好填平老板口径C池，本次不算正账押分。 */
+    normal_gap_scaled = GiftAlgorithm_GetNormalGapScaled(account);
+    new_stake_credit_scaled = (uint64_t)new_stake *
+        GiftAlgorithm_GetConfiguredPercent(0U) *
+        (GIFT_ALGORITHM_BUDGET_SCALE / 100U);
+    if ((new_stake != 0U) &&
+        (normal_gap_scaled >= (int64_t)new_stake_credit_scaled))
     {
         total = (uint64_t)s_major_draw_remainder + new_stake;
         newly_due = total / interval;
@@ -734,8 +751,8 @@ static uint8_t GiftAlgorithm_BuildCandidates(
         }
         line_cost = final_score;
         tier = Score_GetJackpotTier((uint16_t)(occupied | target));
-        /* 送灯只用于5/6/7连线；2~4连线仍可由真实落币自然形成。 */
-        if (tier < 5U)
+        /* 大奖池只负责5/6/7连线；每次最多送3盏。 */
+        if ((tier < 5U) || (GiftAlgorithm_CountBits(target) > 3U))
         {
             continue;
         }
@@ -843,6 +860,8 @@ static uint8_t GiftAlgorithm_TryMajorDraw(uint16_t occupied,
     uint16_t threshold = Setting_GetValue(        // P16实时余额门槛，单位：币
         SETTING_PARAM_MAJOR_DRAW_COINS);
 
+    /* E池段D池完全冻结：不新增，也不主动消费旧余额。 */
+    if (s_recovery != 0U) return 0U;
     if ((threshold < SETTING_MAJOR_DRAW_COINS_MIN) ||
         (threshold > SETTING_MAJOR_DRAW_COINS_MAX) ||
         (((threshold - SETTING_MAJOR_DRAW_COINS_MIN) %
@@ -858,6 +877,74 @@ static uint8_t GiftAlgorithm_TryMajorDraw(uint16_t occupied,
     return GiftAlgorithm_SelectMajorGift(occupied, tier, result);
 }
 
+/* 从普通预算挑选1~3盏小送灯。只选真实灯型产生的新固定奖，
+ * 并按增量成本检验预算；旧灯位的已有奖值已从可用预算中预留。 */
+static uint8_t GiftAlgorithm_SelectSmallGift(uint16_t occupied,
+                                             uint64_t available_scaled,
+                                             GiftAlgorithm_Result *result)
+{
+    uint16_t chosen[3] = {0U, 0U, 0U};
+    uint16_t seen[3] = {0U, 0U, 0U};
+    uint16_t subset;
+    uint16_t base_score;
+    uint16_t final_score;
+    uint16_t target;
+    uint16_t cost;
+    uint8_t count;
+    uint8_t bit_index;
+    uint8_t kinds = 0U;
+    uint8_t chosen_kind;
+
+    occupied &= GIFT_ALGORITHM_MIDDLE_MASK;
+    if (occupied == 0U) return 0U;
+    base_score = Score_CalcLineScore(occupied);
+    for (subset = 1U; subset <= 0x007FU; subset++)
+    {
+        target = (uint16_t)(subset << 1U);
+        if ((target & occupied) != 0U) continue;
+        count = GiftAlgorithm_CountBits(target);
+        if ((count == 0U) || (count > 3U)) continue;
+        if (Score_GetJackpotTier((uint16_t)(occupied | target)) != 0U)
+            continue;
+        final_score = Score_CalcLineScore((uint16_t)(occupied | target));
+        if (final_score <= base_score) continue;
+        cost = (uint16_t)(final_score - base_score);
+        if ((uint64_t)cost * GIFT_ALGORITHM_BUDGET_SCALE > available_scaled)
+            continue;
+        bit_index = (uint8_t)(count - 1U);
+        seen[bit_index]++;
+        if (GiftAlgorithm_RandomBelow(seen[bit_index]) == 0U)
+            chosen[bit_index] = target;
+    }
+    for (count = 0U; count < 3U; count++)
+        if (chosen[count] != 0U) kinds++;
+    if (kinds == 0U) return 0U;
+    chosen_kind = (uint8_t)GiftAlgorithm_RandomBelow(kinds);
+    for (count = 0U; count < 3U; count++)
+    {
+        if (chosen[count] == 0U) continue;
+        if (chosen_kind == 0U) break;
+        chosen_kind--;
+    }
+    target = chosen[count];
+    final_score = Score_CalcLineScore((uint16_t)(occupied | target));
+    cost = (uint16_t)(final_score - base_score);
+    if (s_recovery != 0U)
+    {
+        if (GiftAlgorithm_RecoveryAvailable() <
+            (uint64_t)cost * GIFT_ALGORITHM_BUDGET_SCALE) return 0U;
+        s_recovery_paid += cost;
+        s_recovery_pool_scaled = GiftAlgorithm_RecoveryAvailable();
+    }
+    result->type = GiftAlgorithm_GiftType((uint8_t)(count + 1U));
+    result->target_mask = target;
+    result->first_target_mask = GiftAlgorithm_PickBit(target);
+    result->second_target_mask = (count == 0U) ? 0U :
+        GiftAlgorithm_PickBit((uint16_t)(target & ~result->first_target_mask));
+    result->reserved_cost = cost;
+    return 1U;
+}
+
 /**
  * @brief  尝试按当前普通可返额度生成 3/5/10 币奖
  * @param  available_scaled 当前普通可返额度，单位：百万分之一币
@@ -865,17 +952,20 @@ static uint8_t GiftAlgorithm_TryMajorDraw(uint16_t occupied,
  * @retval 1 已生成；0 预算不足 3 币
  */
 static uint8_t GiftAlgorithm_SelectCoin(uint64_t available_scaled,
-                                        GiftAlgorithm_Result *result)
+                                        GiftAlgorithm_Result *result,
+                                        uint8_t vary_with_lights)
 {
     uint64_t coins = available_scaled / GIFT_ALGORITHM_BUDGET_SCALE; // 可用整币额度，单位：币
     uint8_t award;                                 // 直接币奖，单位：币
 
-    if (coins >= 10U)
+    if ((coins >= 10U) &&
+        ((vary_with_lights == 0U) || (GiftAlgorithm_RandomBelow(100U) < 15U)))
     {
         award = 10U;
         result->type = GIFT_ALGORITHM_AWARD_COIN_10;
     }
-    else if (coins >= 5U)
+    else if ((coins >= 5U) &&
+             ((vary_with_lights == 0U) || (GiftAlgorithm_RandomBelow(100U) < 40U)))
     {
         award = 5U;
         result->type = GIFT_ALGORITHM_AWARD_COIN_5;
@@ -927,7 +1017,7 @@ static void GiftAlgorithm_ClearResult(GiftAlgorithm_Result *result)
 void GiftAlgorithm_Init(void)
 {
     Account_Data account;                         // 当前账本快照，无量纲
-    int64_t balance;                              // C3-C4，单位：币
+    int64_t normal_gap_scaled;                    // 老板口径原始C池，缩放值
 
     Account_GetData(&account);
     memset(&s_diagnostics, 0, sizeof(s_diagnostics));
@@ -940,10 +1030,10 @@ void GiftAlgorithm_Init(void)
     s_coin_grant = 0U;
     s_coin_grant_inverse = 0xFFFFU;
     s_major_pool = 0U;
-    balance = GiftAlgorithm_GetBalance(&account);
+    normal_gap_scaled = GiftAlgorithm_GetNormalGapScaled(&account);
     s_major_draw_pending = 0U;
     s_major_draw_remainder = 0U;
-    s_recovery = (balance < 0) ? 1U : 0U;
+    s_recovery = (normal_gap_scaled < 0) ? 1U : 0U;
     s_effective_percent = GiftAlgorithm_GetConfiguredPercent(s_recovery);
     s_budget_dirty = 0U;
 
@@ -1020,7 +1110,28 @@ void GiftAlgorithm_Select(uint16_t occupied_mask,
         (uint16_t)(occupied_mask & GIFT_ALGORITHM_MIDDLE_MASK), result);
     if (awarded == 0U)
     {
-        awarded = GiftAlgorithm_SelectCoin(available_scaled, result);
+        /* 有旧灯时，小送灯与直接币奖交替抽选；预算不足时自动回退。 */
+        if ((occupied_mask & GIFT_ALGORITHM_MIDDLE_MASK) != 0U)
+        {
+            if (GiftAlgorithm_RandomBelow(2U) == 0U)
+            {
+                awarded = GiftAlgorithm_SelectSmallGift(occupied_mask,
+                                                         available_scaled, result);
+                if (awarded == 0U)
+                    awarded = GiftAlgorithm_SelectCoin(available_scaled, result, 1U);
+            }
+            else
+            {
+                awarded = GiftAlgorithm_SelectCoin(available_scaled, result, 1U);
+                if (awarded == 0U)
+                    awarded = GiftAlgorithm_SelectSmallGift(occupied_mask,
+                                                             available_scaled, result);
+            }
+        }
+        else
+        {
+            awarded = GiftAlgorithm_SelectCoin(available_scaled, result, 0U);
+        }
     }
 
     if (awarded == 0U)
@@ -1104,7 +1215,7 @@ void GiftAlgorithm_GetDiagnostics(uint16_t occupied_mask,
     available_scaled = GiftAlgorithm_GetAvailableScaled(&account);
     data->available = (int64_t)(available_scaled /
                                 GIFT_ALGORITHM_BUDGET_SCALE);
-    data->recovery = (balance < 0) ? 1U : 0U;
+    data->recovery = s_recovery;
     data->effective_percent = GiftAlgorithm_GetConfiguredPercent(data->recovery);
     data->miss_streak = 0U;
     data->guarantee_threshold = 0U;
@@ -1122,7 +1233,7 @@ void GiftAlgorithm_GetDiagnostics(uint16_t occupied_mask,
 uint8_t GiftAlgorithm_ResetForAccountClear(void)
 {
     Account_Data account;                         // 清账后的账本快照，无量纲
-    int64_t balance;                              // 清账后的 C3-C4，单位：币
+    int64_t normal_gap_scaled;                    // 清账后老板口径原始C池
 
     Account_GetData(&account);
     s_last_stake = Account_GetStakeSinceEpoch(&account);
@@ -1130,10 +1241,10 @@ uint8_t GiftAlgorithm_ResetForAccountClear(void)
     s_coin_grant = 0U;
     s_coin_grant_inverse = 0xFFFFU;
     s_major_pool = 0U;
-    balance = GiftAlgorithm_GetBalance(&account);
+    normal_gap_scaled = GiftAlgorithm_GetNormalGapScaled(&account);
     s_major_draw_pending = 0U;
     s_major_draw_remainder = 0U;
-    s_recovery = (balance < 0) ? 1U : 0U;
+    s_recovery = (normal_gap_scaled < 0) ? 1U : 0U;
     s_effective_percent = GiftAlgorithm_GetConfiguredPercent(s_recovery);
     memset(&s_diagnostics, 0, sizeof(s_diagnostics));
     s_diagnostics.last_drawn = 255U;

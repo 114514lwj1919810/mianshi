@@ -7,6 +7,7 @@
 #define PAYOUT_H
 
 #include <stdint.h>
+uint16_t Payout_TakeFractionPoints(void);
 
 #ifdef __cplusplus
 extern "C" {

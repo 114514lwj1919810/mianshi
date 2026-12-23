@@ -7,6 +7,7 @@
 
 #include "eye.h"
 #include "motor.h"
+#include "setting.h"
 
 typedef enum
 {
@@ -21,6 +22,7 @@ static volatile uint16_t s_paid_pending = 0U;
 static volatile uint8_t s_exchange_request = 0U;
 static volatile uint8_t s_ticket_request = 0U;
 static uint8_t s_paused = 0U;
+static uint16_t s_fraction_points;
 
 /**
  * @brief 奖励下发流程：初始化（对应符号 Payout_Init）。
@@ -29,6 +31,7 @@ static uint8_t s_paused = 0U;
  */
 void Payout_Init(void)
 {
+    s_fraction_points = 0U;
     s_paused = 0U;
     s_phase = PAYOUT_PHASE_IDLE;
     s_target_count = 0U;
@@ -90,6 +93,11 @@ uint8_t Payout_AddPrize(uint16_t payout_count)
     {
         return 0U;
     }
+
+    next_target = (uint32_t)payout_count + s_fraction_points;
+    payout_count = (uint16_t)(next_target / Setting_GetCoinsPerPoint());
+    s_fraction_points = (uint16_t)(next_target % Setting_GetCoinsPerPoint());
+    if (payout_count == 0U) return 1U;
 
     if (s_phase == PAYOUT_PHASE_RUNNING)
     {
@@ -183,6 +191,13 @@ uint16_t Payout_TakePaidCount(void)
 uint16_t Payout_GetRemaining(void)
 {
     return s_remaining_count;
+}
+
+uint16_t Payout_TakeFractionPoints(void)
+{
+    uint16_t value = s_fraction_points;
+    s_fraction_points = 0U;
+    return value;
 }
 
 /**

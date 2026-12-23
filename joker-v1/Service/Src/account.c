@@ -295,12 +295,6 @@ static uint16_t s_card_conversion_remainder = 0U;
 static uint32_t s_card_payout_pending = 0U;
 static uint16_t s_card_pending_x = 0U;
 static uint16_t s_card_pending_y = 0U;
-static uint8_t s_gift_dirty = 0U;
-static uint8_t s_gift_next_slot = 0U;
-static uint32_t s_gift_sequence = 0U;
-static uint32_t s_coin_prize_sequence = 0U;
-static uint8_t s_coin_prize_next_slot = 0U;
-static uint8_t s_coin_prize_dirty = 0U;
 
 /**
  * @brief 对 32 位累计账目做饱和加法。
@@ -559,93 +553,10 @@ static uint8_t Account_LoadEpoch(void)
 }
 
 /* 只统计实际成功追加的老虎机币奖；预选结果和未兑现的候选不计数。 */
-static uint32_t Account_CoinPrizeCrc(const Account_CoinPrizeRecord *record)
-{
-    Account_CoinPrizeRecord copy = *record;
-    copy.crc32 = 0U;
-    return Account_CalcCrc32((const uint8_t *)&copy, sizeof(copy));
-}
 
-static uint8_t Account_CoinPrizeValid(const Account_CoinPrizeRecord *record)
-{
-    return ((record->magic == ACCOUNT_COIN_PRIZE_MAGIC) &&
-            (record->version == ACCOUNT_COIN_PRIZE_VERSION) &&
-            (record->length == sizeof(*record)) &&
-            (record->crc32 == Account_CoinPrizeCrc(record))) ? 1U : 0U;
-}
 
-static uint8_t Account_CoinPrizeErased(const Account_CoinPrizeRecord *record)
-{
-    const uint8_t *bytes = (const uint8_t *)record;
-    uint16_t i;
-    for (i = 0U; i < sizeof(*record); i++)
-        if (bytes[i] != 0xFFU) return 0U;
-    return 1U;
-}
 
-static uint8_t Account_LoadCoinPrize(void)
-{
-    Account_CoinPrizeRecord a, b;
-    const Account_CoinPrizeRecord *selected;
-    uint8_t va, vb;
-    if ((Eeprom_Read(ACCOUNT_COIN_PRIZE_SLOT0_ADDR, (uint8_t *)&a, sizeof(a)) == 0U) ||
-        (Eeprom_Read(ACCOUNT_COIN_PRIZE_SLOT1_ADDR, (uint8_t *)&b, sizeof(b)) == 0U))
-        return 0U;
-    va = Account_CoinPrizeValid(&a);
-    vb = Account_CoinPrizeValid(&b);
-    if ((va == 0U) && (vb == 0U))
-    {
-        if ((Account_CoinPrizeErased(&a) == 0U) ||
-            (Account_CoinPrizeErased(&b) == 0U))
-        {
-            Eeprom_ProtectData(ACCOUNT_COIN_PRIZE_SLOT0_ADDR);
-            return 0U;
-        }
-        /* 老版本没有分项记录：不能用选奖次数伪造历史实际入奖分。 */
-        s_coin_prize_dirty = 1U;
-        return 1U;
-    }
-    if ((vb != 0U) && ((va == 0U) || ((int32_t)(b.sequence - a.sequence) > 0)))
-    {
-        selected = &b;
-        s_coin_prize_next_slot = 0U;
-    }
-    else
-    {
-        selected = &a;
-        s_coin_prize_next_slot = 1U;
-    }
-    s_data.lottery_coin3_value_total = selected->coin3_value;
-    s_data.lottery_coin5_value_total = selected->coin5_value;
-    s_data.lottery_coin10_value_total = selected->coin10_value;
-    s_coin_prize_sequence = selected->sequence;
-    return 1U;
-}
 
-static uint8_t Account_SaveCoinPrize(void)
-{
-    Account_CoinPrizeRecord record;
-    uint16_t addr;
-    if (s_coin_prize_dirty == 0U) return 1U;
-    memset(&record, 0, sizeof(record));
-    record.magic = ACCOUNT_COIN_PRIZE_MAGIC;
-    record.version = ACCOUNT_COIN_PRIZE_VERSION;
-    record.length = sizeof(record);
-    record.sequence = s_coin_prize_sequence + 1U;
-    if (record.sequence == 0U) record.sequence = 1U;
-    record.coin3_value = s_data.lottery_coin3_value_total;
-    record.coin5_value = s_data.lottery_coin5_value_total;
-    record.coin10_value = s_data.lottery_coin10_value_total;
-    record.crc32 = Account_CoinPrizeCrc(&record);
-    addr = (s_coin_prize_next_slot == 0U) ? ACCOUNT_COIN_PRIZE_SLOT0_ADDR :
-                                            ACCOUNT_COIN_PRIZE_SLOT1_ADDR;
-    if (Eeprom_Write(addr, (const uint8_t *)&record, sizeof(record)) == 0U)
-        return 0U;
-    s_coin_prize_sequence = record.sequence;
-    s_coin_prize_next_slot ^= 1U;
-    s_coin_prize_dirty = 0U;
-    return 1U;
-}
 
 static uint32_t Account_PhysicalCrc(const Account_PhysicalRecord *record)
 {
@@ -774,14 +685,6 @@ static uint32_t Account_TicketLegacyRecordCrc(const Account_TicketLegacyRecord *
  * @note 位移及按位与/或用于寄存器、掩码或小端字段拼装，不是逻辑与/或。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
-static uint32_t Account_GiftRecordCrc(const Account_GiftRecord *record)
-{
-    Account_GiftRecord temp;
-
-    temp = *record;
-    temp.crc32 = 0U;
-    return Account_CalcCrc32((const uint8_t *)&temp, (uint16_t)sizeof(temp));
-}
 
 /**
  * @brief 查账数据与持久化：校验（对应符号 Account_IsGiftRecordValid）。
@@ -791,17 +694,6 @@ static uint32_t Account_GiftRecordCrc(const Account_GiftRecord *record)
  * @note 位移及按位与/或用于寄存器、掩码或小端字段拼装，不是逻辑与/或。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
-static uint8_t Account_IsGiftRecordValid(const Account_GiftRecord *record)
-{
-    if ((record->magic != ACCOUNT_GIFT_MAGIC) ||
-        (record->version != ACCOUNT_GIFT_VERSION) ||
-        (record->length != ACCOUNT_GIFT_RECORD_SIZE))
-    {
-        return 0U;
-    }
-
-    return (record->crc32 == Account_GiftRecordCrc(record)) ? 1U : 0U;
-}
 
 /**
  * @brief 查账数据与持久化：读取（对应符号 Account_ReadGiftSlot）。
@@ -811,15 +703,6 @@ static uint8_t Account_IsGiftRecordValid(const Account_GiftRecord *record)
  * @return 返回值含义由声明类型和调用处分支共同约定；0/1 通常表示失败/成功或否/是。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
-static uint8_t Account_ReadGiftSlot(uint16_t addr, Account_GiftRecord *record)
-{
-    if (Eeprom_Read(addr, (uint8_t *)record, (uint16_t)sizeof(*record)) == 0U)
-    {
-        return 0U;
-    }
-
-    return Account_IsGiftRecordValid(record);
-}
 
 /**
  * @brief 查账数据与持久化：校验（对应符号 Account_IsOutputRecordValid）。
@@ -920,47 +803,6 @@ static uint8_t Account_ReadTicketLegacySlot(uint16_t addr,
  * @note 位移及按位与/或用于寄存器、掩码或小端字段拼装，不是逻辑与/或。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
-static void Account_LoadGiftData(void)
-{
-    Account_GiftRecord slot0;
-    Account_GiftRecord slot1;
-    const Account_GiftRecord *selected = 0;
-    uint8_t slot0_valid;
-    uint8_t slot1_valid;
-
-    s_data.gift_light_total = 0U;
-    s_data.gift_win_value_total = 0U;
-    s_gift_sequence = 0U;
-    s_gift_next_slot = 0U;
-    s_gift_dirty = 0U;
-
-    slot0_valid = Account_ReadGiftSlot(ACCOUNT_GIFT_SLOT0_ADDR, &slot0);
-    slot1_valid = Account_ReadGiftSlot(ACCOUNT_GIFT_SLOT1_ADDR, &slot1);
-
-    if ((slot0_valid != 0U) &&
-        ((slot1_valid == 0U) || (slot0.sequence >= slot1.sequence)))
-    {
-        selected = &slot0;
-        s_gift_next_slot = 1U;
-    }
-    else if (slot1_valid != 0U)
-    {
-        selected = &slot1;
-        s_gift_next_slot = 0U;
-    }
-
-    if (selected != 0)
-    {
-        s_data.gift_light_total = selected->gift_light_total;
-        s_data.gift_win_value_total = selected->gift_win_value_total;
-        s_gift_sequence = selected->sequence;
-    }
-    else
-    {
-        /* 首次升级到C14/C15时从0开始，并在本次初始化保存新格式。 */
-        s_gift_dirty = 1U;
-    }
-}
 
 /**
  * @brief 查账数据与持久化：执行内部处理（对应符号 Account_SaveGiftData）。
@@ -970,46 +812,6 @@ static void Account_LoadGiftData(void)
  * @note 位移及按位与/或用于寄存器、掩码或小端字段拼装，不是逻辑与/或。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
-static uint8_t Account_SaveGiftData(void)
-{
-    Account_GiftRecord record;
-    uint32_t next_sequence;
-    uint16_t write_addr;
-
-    if (s_gift_dirty == 0U)
-    {
-        return 1U;
-    }
-
-    next_sequence = s_gift_sequence + 1UL;
-    if (next_sequence == 0UL)
-    {
-        next_sequence = 1UL;
-    }
-
-    memset(&record, 0, sizeof(record));
-    record.magic = ACCOUNT_GIFT_MAGIC;
-    record.version = ACCOUNT_GIFT_VERSION;
-    record.length = ACCOUNT_GIFT_RECORD_SIZE;
-    record.sequence = next_sequence;
-    record.gift_light_total = s_data.gift_light_total;
-    record.gift_win_value_total = s_data.gift_win_value_total;
-    record.crc32 = Account_GiftRecordCrc(&record);
-
-    write_addr = (s_gift_next_slot == 0U) ?
-                 ACCOUNT_GIFT_SLOT0_ADDR : ACCOUNT_GIFT_SLOT1_ADDR;
-    if (Eeprom_Write(write_addr,
-                     (const uint8_t *)&record,
-                     (uint16_t)sizeof(record)) == 0U)
-    {
-        return 0U;
-    }
-
-    s_gift_sequence = next_sequence;
-    s_gift_next_slot = (s_gift_next_slot == 0U) ? 1U : 0U;
-    s_gift_dirty = 0U;
-    return 1U;
-}
 
 /** @brief 读取彩票/卡片扩展账目，并兼容迁移版本1和版本2旧记录。 */
 /**
@@ -1056,9 +858,6 @@ static void Account_LoadTicketData(void)
     s_card_payout_pending = 0U;
     s_card_pending_x = 0U;
     s_card_pending_y = 0U;
-    s_gift_dirty = 0U;
-    s_gift_next_slot = 0U;
-    s_gift_sequence = 0U;
 
     slot0_valid = Account_ReadOutputSlot(ACCOUNT_OUTPUT_SLOT0_ADDR, &slot0);
     slot1_valid = Account_ReadOutputSlot(ACCOUNT_OUTPUT_SLOT1_ADDR, &slot1);
@@ -1517,12 +1316,6 @@ void Account_Init(void)
     s_card_payout_pending = 0U;
     s_card_pending_x = 0U;
     s_card_pending_y = 0U;
-    s_gift_dirty = 0U;
-    s_gift_next_slot = 0U;
-    s_gift_sequence = 0U;
-    s_coin_prize_sequence = 0U;
-    s_coin_prize_next_slot = 0U;
-    s_coin_prize_dirty = 0U;
 
     if ((Eeprom_IsReady() == 0U) && (Eeprom_Check() == 0U))
     {
@@ -1594,12 +1387,7 @@ void Account_Init(void)
     if (s_has_valid_record != 0U)
     {
         Account_LoadTicketData();
-        Account_LoadGiftData();
-        if (Account_LoadCoinPrize() == 0U)
-        {
-            s_ready = 0U;
-            return;
-        }
+        /* 已删除的送灯/币奖分项仅保留RAM接口，不再占用EEPROM记录。 */
     }
     else
     {
@@ -1622,11 +1410,7 @@ void Account_Init(void)
         s_card_pending_y = 0U;
         s_data.gift_light_total = 0U;
         s_data.gift_win_value_total = 0U;
-        s_gift_sequence = 0U;
-        s_gift_next_slot = 0U;
-        s_gift_dirty = 1U;
         s_ticket_dirty = 1U;
-        s_coin_prize_dirty = 1U;
     }
 
     /* 先把旧流水保存为基线，再让新版C1/C2开始累计；旧主账一字节不改。
@@ -2121,7 +1905,6 @@ void Account_AddLotteryPayout(uint32_t count)
         Account_AddSaturate(&s_data.lottery_coin5_value_total, count);
     else if (count == 10U)
         Account_AddSaturate(&s_data.lottery_coin10_value_total, count);
-    s_coin_prize_dirty = 1U;
     Account_MarkDirty();
 }
 
@@ -2176,7 +1959,6 @@ void Account_AddGiftLightCount(uint32_t count)
     }
 
     Account_AddSaturate(&s_data.gift_light_total, count);
-    s_gift_dirty = 1U;
     Account_MarkDirty();
 }
 
@@ -2195,7 +1977,6 @@ void Account_AddGiftWinValue(uint32_t coin_value)
     }
 
     Account_AddSaturate(&s_data.gift_win_value_total, coin_value);
-    s_gift_dirty = 1U;
     Account_MarkDirty();
 }
 
@@ -2393,7 +2174,6 @@ void Account_ClearBookData(void)
     s_data.lottery_coin3_value_total = 0U;
     s_data.lottery_coin5_value_total = 0U;
     s_data.lottery_coin10_value_total = 0U;
-    s_coin_prize_dirty = 1U;
     s_data.payout_total = 0U;
     s_data.ticket_out_total = 0U;
     s_data.card_out_total = 0U;
@@ -2413,7 +2193,6 @@ void Account_ClearBookData(void)
     s_data.physical_coin_out_total = 0U;
     Jackpot_ClearLocalPayoutTotal();
     s_ticket_dirty = 1U;
-    s_gift_dirty = 1U;
     s_physical_dirty = 1U;
     Account_MarkDirty();
     /* 主账可能已写成功而附属出票/送灯记录失败；序号变化也意味着
@@ -2496,12 +2275,6 @@ uint8_t Account_SaveNow(void)
         return 0U;
     }
 
-    if (Account_SaveGiftData() == 0U)
-    {
-        /* C14/C15扩展区失败时保留dirty，后台下一轮继续重试。 */
-        s_ready = 0U;
-        return 0U;
-    }
 
     if (Account_SavePhysical() == 0U)
     {
@@ -2509,11 +2282,6 @@ uint8_t Account_SaveNow(void)
         return 0U;
     }
 
-    if (Account_SaveCoinPrize() == 0U)
-    {
-        s_ready = 0U;
-        return 0U;
-    }
 
     s_dirty = 0U;
 

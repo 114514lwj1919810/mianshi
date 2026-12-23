@@ -103,22 +103,8 @@ static uint32_t s_status_led_last_toggle_ms;
 static uint8_t s_status_led_last_slave_state = 0xFFU;
 #endif
 
-/* 无线P1~P12与本机归并后的前12页完全一致。 */
-static const uint8_t s_remote_param_to_setting[APP_PARAM_COUNT] =
-{
-    SETTING_PARAM_AWARD_MODE,
-    SETTING_PARAM_COINS_PER_POINT,
-    SETTING_PARAM_LOTTERY_PAYOUT_PERCENT,
-    SETTING_PARAM_TICKETS_PER_COIN,
-    SETTING_PARAM_LOTTERY_DIFFICULTY,
-    SETTING_PARAM_CLEAR_ACCOUNT,
-    SETTING_PARAM_FACTORY_RESET,
-    SETTING_PARAM_VOLUME,
-    SETTING_PARAM_JACKPOT_BASE,
-    SETTING_PARAM_CARD_RATIO,
-    SETTING_PARAM_STANDBY_SOUND_ENABLE,
-    SETTING_PARAM_JACKPOT_COINS_PER_POINT
-};
+/* 无线与本机共用 P1~P15 的页面顺序和起伏度档位。 */
+#include "joker_menu_map.h"
 
 static void Remote_FillAccountValues(uint32_t *values);
 
@@ -170,6 +156,7 @@ static uint8_t Remote_ParamValueAllowed(uint8_t index, uint16_t value)
         case SETTING_PARAM_AWARD_MODE:
             return ((value >= 1U) && (value <= 4U)) ? 1U : 0U;
 
+        case SETTING_PARAM_IMMEDIATE_AWARD:
         case SETTING_PARAM_SCORE_EXCHANGE_ENABLE:
         case SETTING_PARAM_CLEAR_ACCOUNT:
         case SETTING_PARAM_FACTORY_RESET:
@@ -181,18 +168,22 @@ static uint8_t Remote_ParamValueAllowed(uint8_t index, uint16_t value)
             return ((value >= 1U) && (value <= 10U)) ? 1U : 0U;
 
         case SETTING_PARAM_COINS_PER_POINT:
-            return ((value >= 1U) && (value <= 5U)) ? 1U : 0U;
+            return ((value >= 1U) && (value <= 10U)) ? 1U : 0U;
 
         case SETTING_PARAM_LOTTERY_DIFFICULTY:
             return ((value >= SETTING_LOTTERY_DIFFICULTY_MIN) &&
                     (value <= SETTING_LOTTERY_DIFFICULTY_MAX)) ? 1U : 0U;
 
         case SETTING_PARAM_LOTTERY_PAYOUT_PERCENT:
-            return ((value >= 85U) && (value <= 98U)) ? 1U : 0U;
+            return ((value >= 80U) && (value <= 99U)) ? 1U : 0U;
 
+        case SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL:
+            return (value >= 1U && value <= 5U);
+        case SETTING_PARAM_COMBINED_TICKETS_PER_COIN:
+            return (value >= SETTING_COMBINED_TICKETS_MIN && value <= SETTING_COMBINED_TICKETS_MAX);
         case SETTING_PARAM_TICKETS_PER_COIN:
-            return (((value >= 1U) && (value <= 10U)) ||
-                    ((value >= 24U) && (value <= 50U))) ? 1U : 0U;
+            return ((value >= SETTING_TICKET_ONLY_TICKETS_MIN) &&
+                    (value <= SETTING_TICKET_ONLY_TICKETS_MAX)) ? 1U : 0U;
 
         case SETTING_PARAM_SOLENOID_EYE_CHECK:
             return (value <= 2U) ? 1U : 0U;
@@ -233,7 +224,6 @@ static uint8_t Remote_ParamValueAllowed(uint8_t index, uint16_t value)
 /**
  * @brief 手持无线业务协议：执行内部处理（对应符号 Remote_ParamPairAllowed）。
  * @调用关系 直接调用者：remote_config.c:Remote_MapSetStatus。
- * @局部状态 主要临时变量：award_mode；均只在本次调用中有效。
  * @param index 按值传入；函数内部修改不会回写调用方变量。
  * @param middle_value 按值传入；函数内部修改不会回写调用方变量。
  * @param right_value 按值传入；函数内部修改不会回写调用方变量。
@@ -245,12 +235,13 @@ static uint8_t Remote_ParamPairAllowed(uint8_t index,
                                        uint16_t middle_value,
                                        uint16_t right_value)
 {
-    uint16_t award_mode;
-
     if (index >= SETTING_PARAM_COUNT)
     {
         return 0U;
     }
+
+    if (index == SETTING_PARAM_RS485_ADDRESS)
+        return (middle_value <= 1U && right_value <= 7U);
 
     if (index == SETTING_PARAM_VOLUME)
     {
@@ -273,23 +264,6 @@ static uint8_t Remote_ParamPairAllowed(uint8_t index,
     if (Remote_ParamValueAllowed(index, right_value) == 0U)
     {
         return 0U;
-    }
-
-    if (index == SETTING_PARAM_TICKETS_PER_COIN)
-    {
-        award_mode = Setting_GetValue(SETTING_PARAM_AWARD_MODE);
-        if ((award_mode == SETTING_AWARD_MODE_TICKET) &&
-            ((right_value < SETTING_TICKET_ONLY_TICKETS_MIN) ||
-             (right_value > SETTING_TICKET_ONLY_TICKETS_MAX)))
-        {
-            return 0U;
-        }
-        if ((award_mode == SETTING_AWARD_MODE_COIN_AND_TICKET) &&
-            ((right_value < SETTING_COMBINED_TICKETS_MIN) ||
-             (right_value > SETTING_COMBINED_TICKETS_MAX)))
-        {
-            return 0U;
-        }
     }
 
     return 1U;
@@ -316,7 +290,7 @@ static void Remote_GetParamPair(uint8_t index,
     {
         return;
     }
-    param_index = s_remote_param_to_setting[index];
+    param_index = s_setting_page_to_param[index];
 
     if (param_index == SETTING_PARAM_VOLUME)
     {
@@ -330,7 +304,14 @@ static void Remote_GetParamPair(uint8_t index,
     }
     else
     {
-        *right_value = Setting_GetValue(param_index);
+        if (param_index == SETTING_PARAM_RS485_ADDRESS)
+        {
+            *middle_value = Setting_IsNetworkEnabled();
+            *right_value = Setting_GetMachineId();
+        }
+        else
+            *right_value = param_index == SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL ?
+                           Menu_GetMajorPoolTier() : Setting_GetValue(param_index);
     }
 }
 
@@ -371,23 +352,6 @@ static void Remote_ShowAccount(uint8_t index)
 }
 
 /**
- * @brief 手持无线业务协议：刷新显示（对应符号 Remote_ShowRight3）。
- * @调用关系 直接调用者：remote_config.c:Remote_DisplayTask。
- * @param value 按值传入；函数内部修改不会回写调用方变量。
- * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
- */
-static void Remote_ShowRight3(uint32_t value)
-{
-    if (value > 999UL)
-    {
-        value = 999UL;
-    }
-
-    Segment_ClearMiddle();
-    Segment_SetRightNumber((uint16_t)value);
-}
-
-/**
  * @brief 手持无线业务协议：周期处理（对应符号 Remote_DisplayTask）。
  * @调用关系 直接调用者：remote_config.c:RemoteConfig_Task。
  * @局部状态 主要临时变量：account_values；均只在本次调用中有效。
@@ -396,7 +360,7 @@ static void Remote_ShowRight3(uint32_t value)
 static void Remote_DisplayTask(void)
 {
     uint32_t account_values[APP_ACCOUNT_COUNT];
-    uint8_t param_index;
+    uint16_t middle, right;
 
     if (s_display_type == REMOTE_DISPLAY_NONE)
     {
@@ -414,29 +378,17 @@ static void Remote_DisplayTask(void)
     Segment_ClearRight();
     if (s_display_type == REMOTE_DISPLAY_PARAM)
     {
-        param_index = s_remote_param_to_setting[s_display_index];
+        Remote_GetParamPair(s_display_index, &middle, &right);
         Segment_SetLeftPNumber((uint8_t)(s_display_index + 1U));
-        if (param_index == SETTING_PARAM_CARD_RATIO)
-        {
-            Segment_SetMiddleNumber(Setting_GetCardCoinsPerBatch());
-            Segment_SetRightNumber(Setting_GetCardsPerBatch());
-        }
-        else if (param_index == SETTING_PARAM_VOLUME)
-        {
-            Segment_SetMiddleNumber(Setting_GetBackgroundVolume());
-            Segment_SetRightNumber(Setting_GetEffectVolume());
-        }
-        else
-        {
-            Segment_ClearMiddle();
-            Remote_ShowRight3(Setting_GetValue(param_index));
-        }
+        if (middle != APP_PARAM_VALUE_UNUSED) Segment_SetMiddleNumber(middle);
+        Segment_SetRightNumber(right);
     }
     else
     {
         Segment_SetLeftCNumber((uint8_t)(s_display_index + 1U));
         Remote_FillAccountValues(account_values);
-        Remote_ShowRight3(account_values[s_display_index]);
+        Segment_SetMiddleRightSigned(s_display_index == 2U ?
+            (int64_t)(int32_t)account_values[2] : (int64_t)account_values[s_display_index]);
     }
 }
 
@@ -1031,36 +983,19 @@ static uint8_t Remote_SetTime(const uint8_t *data, uint8_t len)
 static void Remote_FillAccountValues(uint32_t *values)
 {
     Account_Data account;
-    uint64_t payout_rate;
     int64_t difference;
-
     Account_GetData(&account);
-    difference = (int64_t)account.coin_in_total -
-                 (int64_t)account.payout_total;
-    if (Account_GetStakeSinceEpoch(&account) == 0U)
-    {
-        payout_rate = 0U;
-    }
-    else
-    {
-        payout_rate = Account_CalcPayoutRatePercent(&account);
-    }
-
-    values[0] = account.coin_in_total;
-    values[1] = account.payout_total;
-    values[2] = (uint32_t)(int32_t)difference;
+    values[0] = account.physical_coin_in_total;
+    values[1] = account.physical_coin_out_total;
+    difference = (int64_t)values[0] - (int64_t)values[1];
+    if (difference > 2147483647LL) difference = 2147483647LL;
+    if (difference < -2147483648LL) difference = -2147483648LL;
+    values[2] = (uint32_t)difference;
     values[3] = account.ticket_out_total;
-    values[4] = account.line_ticket_total;
-    values[5] = account.game_round_total;
-    values[6] = account.card_out_total;
-    values[7] = account.lottery_count_total;
-    values[8] = account.lottery_payout_total;
-    values[9] = (payout_rate > 99999999ULL) ? 99999999UL : (uint32_t)payout_rate;
-    /* C11时间由SET_TIME单独处理；index10~13依次对应C12~C15。 */
-    values[10] = Jackpot_GetLocalPayoutTotal();
-    values[11] = Jackpot_GetCurrent();
-    values[12] = account.gift_light_total;
-    values[13] = account.gift_win_value_total;
+    values[4] = account.card_out_total;
+    values[5] = Account_GetStakeSinceEpoch(&account);
+    values[6] = Account_GetAwardSinceEpoch(&account);
+    values[7] = Account_CalcPayoutRatePercent(&account);
 }
 
 /**
@@ -1184,7 +1119,7 @@ static uint8_t Remote_MapSetStatus(uint8_t index,
         return APP_STATUS_BAD_PARAM;
     }
 
-    param_index = s_remote_param_to_setting[index];
+    param_index = s_setting_page_to_param[index];
     if (Remote_ParamPairAllowed(param_index, middle_value, right_value) == 0U)
     {
         return APP_STATUS_BAD_VALUE;
@@ -1207,12 +1142,21 @@ static uint8_t Remote_MapSetStatus(uint8_t index,
     }
     else
     {
-        Setting_SetValue(param_index, right_value);
+        if (param_index == SETTING_PARAM_RS485_ADDRESS)
+        {
+            Setting_SetNetworkConfig((uint8_t)middle_value, (uint8_t)right_value);
+            if (Setting_IsNetworkEnabled() != middle_value || Setting_GetMachineId() != right_value)
+                return APP_STATUS_FAILED;
+        }
+        else if (param_index == SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL)
+            Setting_SetValue(param_index, s_major_pool_interval_by_tier[right_value - 1U]);
+        else
+            Setting_SetValue(param_index, right_value);
     }
 
     /*
-     * P8 只在这里保存“清账请求”。Game 主循环会等所有抽奖、吐币和吐卡
-     * 完全空闲后，统一执行“换新池 -> 清账 -> P8回0”，避免远程清账切断
+     * P6 只在这里保存“清账请求”。Game 主循环会等所有抽奖、吐币和吐卡
+     * 完全空闲后，统一执行“换新池 -> 清账 -> P6回0”，避免远程清账切断
      * 正在落盘的奖项事务。
      */
     if (Setting_IsReady() == 0U)

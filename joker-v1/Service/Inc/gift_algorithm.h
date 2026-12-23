@@ -53,7 +53,7 @@ typedef struct
     int64_t ledger_gap;      /* C3-C4，单位：币 */
     int64_t available;       /* 当前按账本计算的可返额度，单位：币 */
     uint64_t reserved;       /* 当前大奖池余额，单位：币 */
-    uint8_t recovery;
+    uint8_t recovery;        /* C3×P3-C4-D-待结算奖<0 时为1 */
     uint8_t effective_percent;
     uint8_t last_reason;     /* 1正账出奖 2负账出奖 3无可支付奖 8保存失败 */
     uint8_t last_drawn;      /* 最近奖型；255表示没有可支付奖 */
@@ -96,7 +96,8 @@ void GiftAlgorithm_CommitCoinAward(uint16_t coins);
  * @param  result 输出开奖结果；允许为 NULL
  * @retval None
  * @note 正账额度=C3×现场返奖率-C4-D；C4按实际派出币数全额扣除。
- * @note 负账期间仅将新押币按降低后的返奖率入池。
+ * @note C3×P3-C4-D-待结算奖<0时进入E池，仅将本段新押币按(P3-P15)%入池。
+ * @note E池期间D池停止新增并暂停主动高连线奖；原始C池恢复非负后退出E池。
  * @note D池达到P16先尝试5/6/7连线，否则按预算尝试10、5、3币普通奖。
  * @note 玩家至少已有一盏2~8号灯时才允许送灯；最多补齐剩余六盏形成七连线。
  * @note 送灯按最终连线完整奖值扣预算，不按灯数或送灯前后奖值差计价。

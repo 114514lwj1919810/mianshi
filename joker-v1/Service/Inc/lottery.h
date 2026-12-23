@@ -98,6 +98,8 @@ uint8_t Lottery_ResetForAccountClear(void);
 uint8_t Lottery_IsBusy(void);
 /** 抽奖、送灯或币奖输出尚未完成时返回1，作为LUCKY之外的游戏键兜底互锁。 */
 uint8_t Lottery_BlocksGameKeys(void);
+/* 结果已确定且奖励事件已交给Game时，语音/吐币可在后台继续。 */
+uint8_t Lottery_CanStartNextGame(void);
 
 #ifdef __cplusplus
 }

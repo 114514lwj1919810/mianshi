@@ -241,7 +241,8 @@ static uint16_t Lottery_AwardToAudio(uint16_t award_type)
  *
  * @return GiftAlgorithm_AwardType枚举，不是直接返回中奖币数。
  * 正账按C3乘现场返奖率后全额扣除C4和D，负账池只累计进入负账后的新押币。
- * 普通币奖在预算内按10、5、3币顺序选择；正账每满P17押分从预算转1币入D。
+ * 无底灯时普通币奖按10、5、3币顺序选择；已有底灯时可抽1~3盏小送灯。
+ * 正账每满P17押分从预算转1币入D。
  * D池入池后的实时余额达到P16即开始抽5/6/7连线，分别按90/175、
  * 55/175、30/175执行；灯型不成立或D池不足时不派高连线，也不扣D。
  * 本层只接收已确定的结果并播放动画；真正入账/发奖仍由Game处理。
@@ -843,4 +844,18 @@ uint8_t Lottery_IsBusy(void)
 uint8_t Lottery_BlocksGameKeys(void)
 {
     return Lottery_IsBusy();
+}
+
+uint8_t Lottery_CanStartNextGame(void)
+{
+    if (s_request_count != 0U) return 0U;
+    if (s_busy == 0U) return 1U;
+    /* 空奖结果已固定，等待灯板保持和语音不阻止下一次落币。 */
+    if (s_phase == LOTTERY_PHASE_RESULT_HOLD) return 1U;
+    /* 直接币奖已被Game接收；电机出奖和提示音留在后台。
+     * 送灯仍等待逐盏确认，避免下一局清灯时改写上一局逻辑灯位。 */
+    if ((s_phase == LOTTERY_PHASE_AWARD_PAYOUT_WAIT) &&
+        (s_award_pending == 0U) &&
+        (Lottery_IsGiftAward(s_result_award) == 0U)) return 1U;
+    return 0U;
 }

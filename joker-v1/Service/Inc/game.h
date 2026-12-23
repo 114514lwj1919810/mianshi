@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 /* MMDD + 四位发布编号；例如10200001、10200002、10210002。C48分屏显示。 */
-#define GAME_FIRMWARE_VERSION 10210007UL
+#define GAME_FIRMWARE_VERSION 11230001UL
 
 #ifdef __cplusplus
 extern "C" {

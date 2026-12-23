@@ -16,19 +16,19 @@
 
 #include <stdint.h>
 
-#define APP_PARAM_COUNT             12U
+#define APP_PARAM_COUNT             15U
 #define APP_PARAM_VALUES_PER_ITEM   2U
 #define APP_PARAM_VALUE_LEN         2U
 #define APP_PARAM_ITEM_LEN          (APP_PARAM_VALUES_PER_ITEM * APP_PARAM_VALUE_LEN)
 #define APP_PARAMS_PER_PACKET       4U
-#define APP_PARAM_PART_COUNT        3U
+#define APP_PARAM_PART_COUNT        4U
 #define APP_PARAM_PACKET_LEN        (4U + APP_PARAMS_PER_PACKET * APP_PARAM_ITEM_LEN)
 #define APP_PARAM_VALUE_UNUSED      0xFFFFU
 #define APP_SET_PARAM_PAYLOAD_LEN   6U
 
-#define APP_ACCOUNT_COUNT           14U
+#define APP_ACCOUNT_COUNT           8U
 #define APP_ACCOUNT_PER_PACKET      4U
-#define APP_ACCOUNT_PART_COUNT      4U
+#define APP_ACCOUNT_PART_COUNT      2U
 
 #define APP_FAULT_NONE              0U
 #define APP_FAULT_UNKNOWN           0xFFU
@@ -39,19 +39,20 @@
 #define APP_FRAME_MAX_PAYLOAD       20U
 #define APP_FRAME_MAX_LEN           26U
 
-#define APP_CMD_GET_PARAMS          0x11U
-#define APP_CMD_SET_PARAM           0x12U
+/* Separate commands prevent legacy devices from writing mismatched P pages. */
+#define APP_CMD_GET_PARAMS          0x19U
+#define APP_CMD_SET_PARAM           0x1AU
 #define APP_CMD_CLEAR_FAULT         0x13U
-#define APP_CMD_GET_ACCOUNT         0x14U
+#define APP_CMD_GET_ACCOUNT         0x1BU
 #define APP_CMD_HEARTBEAT           0x15U
 #define APP_CMD_GET_FAULT           0x16U
 #define APP_CMD_SET_TIME            0x17U
 #define APP_CMD_EXIT                0x18U /* Payload: [18]; idempotent release. */
 
-#define APP_RSP_PARAMS              0x91U
-#define APP_RSP_SET_PARAM           0x92U
+#define APP_RSP_PARAMS              0x99U
+#define APP_RSP_SET_PARAM           0x9AU
 #define APP_RSP_CLEAR_FAULT         0x93U
-#define APP_RSP_ACCOUNT             0x94U
+#define APP_RSP_ACCOUNT             0x9BU
 #define APP_RSP_FAULT               0x96U
 #define APP_RSP_SET_TIME            0x97U
 #define APP_RSP_EXIT                0x98U /* Payload: [98, status], same seq. */

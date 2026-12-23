@@ -4,6 +4,8 @@
 
 ## 目录
 
+- `handheld/Project.uvprojx` 为 STM32F103 手持端工程。配套本分支的 GD32 主板，支持 P1～P15、C1～C8 和 32 像素高的数值显示。旧版无线设置、查账命令不兼容，需同步更新两端。
+
 - `joker-v1/`：GD32F407 游戏主工程，包含普通下载目标、A/B IAP 目标、业务代码、驱动、测试和说明书。
 - `finall-joker/bootloader/`：GD32 安全 A/B Bootloader 工程。
 - `finall-joker/制包工具/`：Python 与 PowerShell 生产、登记、签名、加密、验证和通用升级卡制作工具。

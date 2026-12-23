@@ -21,8 +21,10 @@ extern "C" {
 #define METER_PAYOUT_OUT_PORT          GPIOB
 #define METER_PAYOUT_OUT_PIN           GPIO_PIN_14
 
-#define METER_IDLE_LEVEL               GPIO_PIN_SET
-#define METER_ACTIVE_LEVEL             GPIO_PIN_RESET
+/* PB12~PB14 drive H1~H3 through an inverting ULN2803 open-collector stage.
+ * MCU low releases the H output; MCU high pulls H low to energize a meter. */
+#define METER_IDLE_LEVEL               GPIO_PIN_RESET
+#define METER_ACTIVE_LEVEL             GPIO_PIN_SET
 #define METER_PULSE_LOW_MS             50U
 #define METER_PULSE_GAP_MS             50U
 #define METER_PENDING_MAX              60000UL

@@ -40,6 +40,8 @@ extern "C" {
 /* 内部下标17/18分别为现场P16大奖触发门槛、P17每押多少币转入D池1币。 */
 #define SETTING_PARAM_MAJOR_DRAW_COINS                17U
 #define SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL       18U
+/* 现场P18：仅P1=3（出币＋出票）使用的彩票张数，和P4独立保存。 */
+#define SETTING_PARAM_COMBINED_TICKETS_PER_COIN       19U
 #define SETTING_PARAM_RS485_ADDRESS                   28U
 /* 现场菜单P14：1中奖后按原流程直接下发；0先把左屏得分转成右屏游戏币。 */
 #define SETTING_PARAM_IMMEDIATE_AWARD                 29U
@@ -48,12 +50,13 @@ extern "C" {
 #define SETTING_RECOVERY_DROP_DEFAULT                 15U
 #define SETTING_RECOVERY_DROP_MAX                     100U
 #define SETTING_MAJOR_DRAW_COINS_MIN                 100U
-#define SETTING_MAJOR_DRAW_COINS_MAX                 500U
+#define SETTING_MAJOR_DRAW_COINS_MAX                 200U
 #define SETTING_MAJOR_DRAW_COINS_DEFAULT             140U
 #define SETTING_MAJOR_DRAW_COINS_STEP                 10U
-#define SETTING_MAJOR_POOL_STAKE_MIN                  10U
-#define SETTING_MAJOR_POOL_STAKE_MAX                  200U
-#define SETTING_MAJOR_POOL_STAKE_DEFAULT              30U
+#define SETTING_MAJOR_POOL_STAKE_MIN                   5U
+#define SETTING_MAJOR_POOL_STAKE_MAX                  50U
+#define SETTING_MAJOR_POOL_STAKE_DEFAULT              15U
+#define SETTING_MAJOR_POOL_STAKE_STEP                  5U
 /* P15在EEPROM内部编码为x*100+y，例如2币1卡保存为201。无线协议分字段传输。 */
 #define SETTING_CARD_RATIO_FACTOR                   100U
 #define SETTING_CARD_RATIO_MIN                      1U
@@ -61,21 +64,17 @@ extern "C" {
 #define SETTING_CARD_COINS_DEFAULT                  10U
 #define SETTING_CARD_COUNT_DEFAULT                  1U
 
-/* P17：累计多少实际游戏押分让公共彩金增加1分，仅允许10的倍数。 */
-#define SETTING_JACKPOT_COINS_PER_POINT_MIN         10U
-#define SETTING_JACKPOT_COINS_PER_POINT_MAX         990U
+/* 现场P12：累计多少实际游戏押分让公共彩金增加1分，仅允许10的倍数。 */
+#define SETTING_JACKPOT_COINS_PER_POINT_MIN         30U
+#define SETTING_JACKPOT_COINS_PER_POINT_MAX         100U
 #define SETTING_JACKPOT_COINS_PER_POINT_STEP        10U
-#define SETTING_JACKPOT_COINS_PER_POINT_DEFAULT     100U
+#define SETTING_JACKPOT_COINS_PER_POINT_DEFAULT     30U
 
-/*
- * P6 按 P1 模式分为两个互斥区间：
- * - P1=2（只吐票）：24~50 张/币，默认35。
- * - P1=3（吐币并连带吐票）：1~10 张/币，默认10。
- */
+/* P4：仅P1=2（只出票）使用；P18：仅P1=3（出币＋出票）使用。 */
 #define SETTING_COMBINED_TICKETS_MIN                1U
-#define SETTING_COMBINED_TICKETS_MAX                10U
+#define SETTING_COMBINED_TICKETS_MAX                20U
 #define SETTING_COMBINED_TICKETS_DEFAULT            10U
-#define SETTING_TICKET_ONLY_TICKETS_MIN             24U
+#define SETTING_TICKET_ONLY_TICKETS_MIN              1U
 #define SETTING_TICKET_ONLY_TICKETS_MAX             50U
 #define SETTING_TICKET_ONLY_TICKETS_DEFAULT         35U
 
@@ -233,7 +232,7 @@ uint8_t Setting_GetLotteryDifficulty(void);
 /** @brief 返回当前P6每币出票数；保留该接口供旧模块兼容。 */
 uint16_t Setting_GetLineTicketRatio(void);
 uint16_t Setting_GetJackpotBase(void);
-/** @brief 获取P17彩金贡献门槛；每累计该数量实际游戏押分，公共彩金增加1分。 */
+/** @brief 获取P17的D池存入间隔；正账每累计该数量押分，从C池转1币到D池。 */
 uint16_t Setting_GetJackpotCoinsPerPoint(void);
 
 /** P29中屏：0单机、1联机。 */

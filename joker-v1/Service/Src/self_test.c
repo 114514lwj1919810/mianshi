@@ -6,11 +6,13 @@
 #include "self_test.h"
 
 #include "gtim.h"
+#include "game.h"
 #include "device_identity.h"
 #include "segment.h"
 #include "solenoid.h"
 
 #define SELF_TEST_STABLE_SHOW_MS        2000U
+#define SELF_TEST_VERSION_SHOW_MS       1000U
 #define SELF_TEST_CLEAR_GAP_MS          200U
 #define SELF_TEST_SOLENOID_MS           500U
 #define SELF_TEST_FIRST_DIGIT           1U
@@ -23,6 +25,7 @@
 typedef enum
 {
     SELF_TEST_PHASE_STABLE_123 = 0U,
+    SELF_TEST_PHASE_VERSION,
     SELF_TEST_PHASE_CLEAR_BEFORE_SOLENOID,
     SELF_TEST_PHASE_SOLENOID_HIGH_HOLD,
     SELF_TEST_PHASE_COUNTING,
@@ -194,6 +197,16 @@ static void SelfTest_ShowDigit(uint8_t digit)
  * @调用关系 直接调用者：self_test.c:SelfTest_Task、self_test.c:SelfTest_Task。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
+static void SelfTest_ShowVersion(void)
+{
+    const uint32_t version = GAME_FIRMWARE_VERSION;
+
+    /* 机台号之后，中屏和右屏各显示四位，保留前导零。 */
+    Segment_ClearAll();
+    Segment_SetMiddleFixed4((uint16_t)(version / 10000UL));
+    Segment_SetRightFixed4((uint16_t)(version % 10000UL));
+}
+
 static void SelfTest_ShowIdleZero(void)
 {
     Segment_SetLeftNumber(0U);
@@ -249,6 +262,16 @@ void SelfTest_Task(void)
                 /* 原注释编码已经损坏；本文件职责、函数调用和变量说明已由 AUTO-DOC 重新整理。 */
 
                 /* 原注释编码已经损坏；本文件职责、函数调用和变量说明已由 AUTO-DOC 重新整理。 */
+                SelfTest_ShowVersion();
+                s_phase = SELF_TEST_PHASE_VERSION;
+                s_phase_start_ms = Gtim_NowMs();
+            }
+            break;
+
+        case SELF_TEST_PHASE_VERSION:
+            if (Gtim_IsElapsed(s_phase_start_ms, SELF_TEST_VERSION_SHOW_MS) != 0U)
+            {
+                Segment_ClearAll();
                 s_phase = SELF_TEST_PHASE_CLEAR_BEFORE_SOLENOID;
                 s_phase_start_ms = Gtim_NowMs();
             }

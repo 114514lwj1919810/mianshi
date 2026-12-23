@@ -58,8 +58,8 @@
 #define GAME_E14_VISIBLE_MS          1000U
 #define GAME_SETTING_ACTION_ACK_NONE 0xFFU
 #define GAME_SETTING_VALUE_MAX        9999U
-#define GAME_SETTING_PAGE_COUNT        17U
-#define GAME_ACCOUNT_PAGE_COUNT        56U  /* C51~56为预算及一次性发奖审计；原页不移位。 */
+#define GAME_SETTING_PAGE_COUNT        15U
+#define GAME_ACCOUNT_PAGE_COUNT        8U   /* 现场查账仅保留说明书 C1~C8。 */
 /* 日期页已经从查账菜单删除；保留RTC日期只用于芯片正常走时。 */
 #define GAME_ACCOUNT_DATE_PAGE_INDEX   0xFFU
 /* C13 已改为彩金出奖分，旧时钟页不能再占用它。 */
@@ -317,41 +317,13 @@ static uint32_t s_rtc_backup_last_minute_stamp = 0xFFFFFFFFUL;
  * 现场P页只显示产品说明书列出的项目。右侧值是原EEPROM参数下标，
  * 因而隐藏页面后不会改变已有参数的存储位置，也不会破坏旧机升级数据。
  */
-static const uint8_t s_setting_page_to_param[GAME_SETTING_PAGE_COUNT] =
-{
-    SETTING_PARAM_AWARD_MODE,
-    SETTING_PARAM_COINS_PER_POINT,
-    SETTING_PARAM_LOTTERY_PAYOUT_PERCENT,
-    SETTING_PARAM_TICKETS_PER_COIN,
-    SETTING_PARAM_LOTTERY_DIFFICULTY,
-    SETTING_PARAM_CLEAR_ACCOUNT,
-    SETTING_PARAM_FACTORY_RESET,
-    SETTING_PARAM_VOLUME,
-    SETTING_PARAM_JACKPOT_BASE,
-    SETTING_PARAM_CARD_RATIO,
-    SETTING_PARAM_STANDBY_SOUND_ENABLE,
-    SETTING_PARAM_JACKPOT_COINS_PER_POINT,
-    SETTING_PARAM_RS485_ADDRESS,
-    SETTING_PARAM_IMMEDIATE_AWARD,
-    SETTING_PARAM_RECOVERY_DROP,
-    SETTING_PARAM_MAJOR_DRAW_COINS,
-    SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL
-};
+#include "joker_menu_map.h"
 
 /* 仅调整显示顺序，不改变旧账字段或EEPROM地址。值为旧C页的0基下标；
  * 48/49/50是新增的3/5/10币“实际入奖分”，不是算法选奖次数×金额。 */
 static const uint8_t s_account_page_to_legacy[GAME_ACCOUNT_PAGE_COUNT] =
 {
-    0U, 1U, 2U, 3U, 4U,             /* C1~5 实体投/吐、总押/总中、实际差 */
-    11U, 42U, 6U, 10U,              /* C6~9 返奖率、精细率、连线分、老虎机币奖总分 */
-    48U, 49U, 50U, 13U, 16U,        /* C10~14 3/5/10分、彩金分、送灯大奖分 */
-    5U, 8U, 18U, 19U, 17U, 7U,     /* C15~20 票/卡、承诺、兑现值、扣币、局数 */
-    20U, 21U, 22U,                  /* C21~23 A-B、普通预算、大奖池 */
-    23U, 24U, 25U, 26U, 27U, 28U, 29U, 30U, 31U, 32U,
-    33U, 34U, 35U, 36U, 37U, 38U, 39U, 40U, 41U, /* C24~42 原诊断 */
-    14U, 15U, 9U, 43U, 44U, 47U,   /* C43~48 当前彩金、送灯、抽奖、孤立、混合、版本 */
-    45U, 46U,                      /* C49~50 旧押分/中奖历史 */
-    51U, 52U, 53U, 54U, 55U, 56U    /* C51~56 发奖审计 */
+    0U, 1U, 4U, 5U, 8U, 2U, 3U, 11U /* 实体投/吐/差、票/卡、押分/中分/返奖率 */
 };
 
 static uint32_t Game_CalcTicketPulseCount(uint16_t prize_count);
@@ -1476,10 +1448,11 @@ static uint8_t Game_TrySkipTicketOutput(void)
     /* 同批次币/票均暂停并结清；不提前取走下一笔尚未到达的彩金。 */
     uint32_t skipped_coin = Payout_SkipRemaining();
     uint16_t real_coin = Payout_TakePaidCount();
-    skipped_coin += s_line_payout_pending;
+    skipped_coin += s_line_payout_pending / Setting_GetCoinsPerPoint();
     s_line_payout_pending = 0U;
     if ((skipped_coin != 0U) || (real_coin != 0U))
     {
+        Account_AddPhysicalCoinOut(skipped_coin);
         if (real_coin != 0U)
         {
             Meter_AddPulse(METER_PAYOUT_OUT, real_coin);
@@ -1891,7 +1864,8 @@ static void Game_EnterIdleOrReady(void)
     {
         s_game_mode = GAME_MODE_JACKPOT_WAIT;
     }
-    else if ((Lottery_IsBusy() != 0U) || (GiftLight_IsBusy() != 0U))
+    else if ((Lottery_CanStartNextGame() == 0U) ||
+             (GiftLight_IsBusy() != 0U))
     {
         s_game_mode = GAME_MODE_LUCKY;
     }
@@ -2453,8 +2427,6 @@ static uint32_t Game_GetAccountPageValue(uint8_t page_index)
 static uint16_t Game_CalcCreditFromCoinPulse(uint32_t coin_count)
 {
     uint16_t coin_to_point;
-    uint16_t coins_per_point;
-    uint32_t total_coin;
     uint32_t credit_count;
 
     if (coin_count == 0U)
@@ -2463,18 +2435,11 @@ static uint16_t Game_CalcCreditFromCoinPulse(uint32_t coin_count)
     }
 
     coin_to_point = Setting_GetCoinToPoint();
-    coins_per_point = Setting_GetCoinsPerPoint();
 
     if (coin_to_point > 1U)
     {
         s_coin_input_remainder = 0U;
         credit_count = coin_count * (uint32_t)coin_to_point;
-    }
-    else if (coins_per_point > 1U)
-    {
-        total_coin = (uint32_t)s_coin_input_remainder + coin_count;
-        credit_count = total_coin / (uint32_t)coins_per_point;
-        s_coin_input_remainder = (uint16_t)(total_coin % (uint32_t)coins_per_point);
     }
     else
     {
@@ -2731,7 +2696,8 @@ static void Game_ShowSettingPage(void)
     }
     else
     {
-        Segment_SetRightNumber(Setting_GetValue(param_index));
+        Segment_SetRightNumber((param_index == SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL) ?
+            Menu_GetMajorPoolTier() : Setting_GetValue(param_index));
     }
 }
 
@@ -2981,6 +2947,12 @@ static void Game_TaskSettingMode(void)
                         (uint8_t)(Setting_GetMachineId() - 1U));
                 }
             }
+            else if (param_index == SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL)
+            {
+                uint8_t tier = Menu_GetMajorPoolTier();
+                if (tier > 1U) tier--;
+                Setting_SetValue(param_index, s_major_pool_interval_by_tier[tier - 1U]);
+            }
             else if (((param_index != SETTING_PARAM_JACKPOT_BASE) &&
                       (param_index != SETTING_PARAM_JACKPOT_COINS_PER_POINT)) ||
                 (Jackpot_IsBaseEditable() != 0U))
@@ -3035,6 +3007,12 @@ static void Game_TaskSettingMode(void)
                         (Setting_GetMachineId() >= MACHINE_ADDRESS_MAX_ID) ?
                         0U : (uint8_t)(Setting_GetMachineId() + 1U));
                 }
+            }
+            else if (param_index == SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL)
+            {
+                uint8_t tier = Menu_GetMajorPoolTier();
+                if (tier < 5U) tier++;
+                Setting_SetValue(param_index, s_major_pool_interval_by_tier[tier - 1U]);
             }
             else if (((param_index != SETTING_PARAM_JACKPOT_BASE) &&
                       (param_index != SETTING_PARAM_JACKPOT_COINS_PER_POINT)) ||
@@ -3505,13 +3483,13 @@ void Game_Task(void)
     paid_count = Payout_TakePaidCount();
     if (paid_count != 0U)
     {
-        if (paid_count >= s_game_prize)
+        if ((uint32_t)paid_count * Setting_GetCoinsPerPoint() >= s_game_prize)
         {
             Game_SetPrize(0U);
         }
         else
         {
-            Game_SetPrize((uint16_t)(s_game_prize - paid_count));
+            Game_SetPrize((uint16_t)(s_game_prize - (uint32_t)paid_count * Setting_GetCoinsPerPoint()));
         }
 
         /* 原注释编码已经损坏；本文件职责、函数调用和变量说明已由 AUTO-DOC 重新整理。 */
@@ -3521,6 +3499,16 @@ void Game_Task(void)
 
     if (Payout_IsBusy() == 0U)
     {
+        if (Setting_IsCoinPayoutEnabled() != 0U)
+        {
+            uint16_t fraction = Payout_TakeFractionPoints();
+            if ((fraction != 0U) && (s_game_prize >= fraction) &&
+                ((uint32_t)s_game_coin + fraction <= 9999U))
+            {
+                Game_SetPrize((uint16_t)(s_game_prize - fraction));
+                Game_SetCoin((uint16_t)(s_game_coin + fraction));
+            }
+        }
         if (s_award_lamp_payout_started != 0U)
         {
             AwardLamp_Stop();
@@ -3921,7 +3909,8 @@ void Game_Task(void)
                 break;
             }
 
-            if (Lottery_BlocksGameKeys() != 0U)
+            if ((Lottery_BlocksGameKeys() != 0U) &&
+                (Lottery_CanStartNextGame() == 0U))
             {
                 (void)Key_TakePress(KEY_TICKET);
                 (void)Key_TakePress(KEY_GAME);
@@ -3945,7 +3934,7 @@ void Game_Task(void)
             if (Key_TakePress(KEY_GAME) != 0U)
             {
                 if ((s_line7_lock_active != 0U) ||
-                    (Lottery_BlocksGameKeys() != 0U))
+                    (Lottery_CanStartNextGame() == 0U))
                 {
                     break;
                 }
@@ -4040,7 +4029,8 @@ void Game_Task(void)
                 break;
             }
 
-            if (Lottery_BlocksGameKeys() != 0U)
+            if ((Lottery_BlocksGameKeys() != 0U) &&
+                (Lottery_CanStartNextGame() == 0U))
             {
                 (void)Key_TakePress(KEY_TICKET);
                 (void)Key_TakePress(KEY_GAME);
@@ -4085,12 +4075,12 @@ void Game_Task(void)
                 /* 原注释编码已经损坏；本文件职责、函数调用和变量说明已由 AUTO-DOC 重新整理。 */
                 Game_SetCoin((uint16_t)(s_game_coin - 1U));
                 Account_AddGameUse(1U);
-                Account_AddCoinIn(Setting_GetCoinsPerPoint());
+                Account_AddCoinIn(1U);
                 GiftAlgorithm_OnStake();
                 /* 彩金只按本次实际押分增加。投币后直接退币、奖励循环
                  * 到右屏而不玩，都不能给彩金增加贡献。P4=2时一次
                  * 开始消耗1游戏分，对应2个实体币的押分。 */
-                Jackpot_AddLocalCoins(Setting_GetCoinsPerPoint());
+                Jackpot_AddLocalCoins(1U);
 
                 /* 原注释编码已经损坏；本文件职责、函数调用和变量说明已由 AUTO-DOC 重新整理。 */
                 (void)Eye_TakeChannelTriggerMask();
@@ -4260,7 +4250,8 @@ void Game_Task(void)
             (void)Key_TakePress(KEY_GAME);
             (void)Key_TakePress(KEY_TICKET);
             (void)Key_TakePress(KEY_EXCHANGE);
-            if ((Lottery_IsBusy() == 0U) && (GiftLight_IsBusy() == 0U))
+            if ((Lottery_CanStartNextGame() != 0U) &&
+                (GiftLight_IsBusy() == 0U))
             {
                 Game_EnterIdleOrReady();
             }
@@ -4417,17 +4408,8 @@ void Game_Task(void)
                 break;
             }
 
-            /* For the jackpot second batch, tracks 25/26/27 own the effect
-             * channel until their complete audible phrase and volume restore
-             * have finished.  Only then may payout start and request track
-             * 11, otherwise that sound cuts off the final word "彩金". */
-            if ((s_jackpot_settlement_phase ==
-                 GAME_JACKPOT_SETTLEMENT_BONUS_PAYOUT) &&
-                (Audio_IsLoudSequenceBusy() != 0U))
-            {
-                break;
-            }
-
+            /* 彩金语音继续在音频任务中播放；奖金出币不再等待语音结束。
+             * 音频管理器在高音量提示音期间会忽略普通提示音，避免切断彩金语音。 */
             if (s_line_payout_pending != 0U)
             {
                 if (Setting_IsCoinPayoutEnabled() != 0U)

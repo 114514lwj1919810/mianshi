@@ -33,6 +33,7 @@
 #define SETTING_JACKPOT_CONTRIBUTION_RESERVED_MARK 0xE7U
 #define SETTING_MAJOR_DRAW_RESERVED_MARK 0xD2U
 #define SETTING_MAJOR_POOL_STAKE_RESERVED_MARK 0xD3U
+#define SETTING_COMBINED_TICKETS_RESERVED_MARK 0xD4U
 #define SETTING_EXTENSION_MAGIC         0x31584553UL
 #define SETTING_EXTENSION_VERSION       3U
 #define SETTING_EXTENSION_PREVIOUS_VERSION 2U
@@ -79,7 +80,7 @@ typedef char Setting_ExtensionRecordSizeMustBe16[
  * - P3=1：投 1 个币增加 1 个游戏分。
  * - P4=1：1 个币就能形成 1 个游戏分；如果调成 2/3，则 2/3 个币才加 1 分。
  * - 内部P5（现场P3）=95：正账返奖率95%，允许在85%~98%之间调整。
- * - P6=35：P1=2只吐票模式下一币对应35张票；P1=3时使用1~10张/币。
+ * - P4=35：仅P1=2只出票模式使用，一币对应1~50张票。
  * - 内部P7（现场P5）=2：综合返奖率五档预留值1~5，计划1档最高、5档最低，当前不参与开奖算法。
  * - P8=0：不清除账目；调成1后等待出奖全部结束，再清账、换新奖池并自动回0。
  * - P9=0：不恢复出厂；调成 1 后退出设置生效。
@@ -91,21 +92,23 @@ typedef char Setting_ExtensionRecordSizeMustBe16[
  * - P14=20：彩池最低保留值。
  * - P15=1001：按x*100+y编码，表示默认10币吐1卡。
  * - P16=1：开启待机专用016音效；关闭时不影响正常游戏音效和背景音乐。
- * - P17=100：每累计100个实际游戏押分，公共彩金增加1分。
+ * - 现场P12=30：每累计30个实际游戏押分，公共彩金增加1分。
  * - P29右屏=0：默认机台号0；中屏单机/联机状态由机器地址记录单独保存。
- * - 内部下标17（现场P16）=140：D池实时余额达到140币开始抽高连线，允许100~500，步长10。
- * - 内部下标18（现场P17）=30：正账每押30币从C22普通预算转1币到D池，允许10~200。
- * - 下标19~27是已废弃返奖参数的空槽，固定为0且不再保存。
+ * - 内部下标17（现场P16）=140：D池实时余额达到140币开始抽高连线，允许100~200，步长10。
+ * - 内部下标18（现场P17）=15：正账每押15币从C22普通预算转1币到D池，允许5~50，步长5。
+ * - 内部下标19（现场P18）=10：仅P1=3出币＋出票模式使用，一币同时出票1~20张。
+ * - 下标20~27是已废弃返奖参数的空槽，固定为0且不再保存。
  * - P14(现场归并页)=1：中奖得分按原流程即玩即吐；0为先转游戏币、再手动兑奖。
  * - P15(现场归并页)=15：负账返奖率默认降低15个百分点，允许0~100；有效比例最低0%。
  */
 static const uint16_t s_setting_default_value[SETTING_PARAM_COUNT] =
 {
-    1U, 1U, 1U, 1U, 95U, 35U, 2U, 0U, 0U, 1U, 1U, 25U,
-    10U, 20U, 1001U, 1U, 100U,
+    1U, 1U, 1U, 1U, 96U, 35U, 2U, 0U, 0U, 1U, 1U, 25U,
+    10U, 20U, 1001U, 1U, SETTING_JACKPOT_COINS_PER_POINT_DEFAULT,
     SETTING_MAJOR_DRAW_COINS_DEFAULT,
     SETTING_MAJOR_POOL_STAKE_DEFAULT,
-    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 1U,
+    SETTING_COMBINED_TICKETS_DEFAULT,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 1U,
     SETTING_RECOVERY_DROP_DEFAULT
 };
 
@@ -113,9 +116,6 @@ static uint16_t s_setting_value[SETTING_PARAM_COUNT];
 static uint16_t s_background_volume = 2U;
 static uint8_t s_setting_ready = 0U;
 static uint8_t s_primary_record_valid = 0U;
-static uint8_t s_extension_present = 0U;
-static uint8_t s_extension_active_slot = 0U;
-static uint8_t s_extension_generation = 0U;
 
 static uint8_t Setting_BytesAreErased(const void *data, uint16_t length)
 {
@@ -168,85 +168,6 @@ static uint8_t Setting_IsExtensionRecordValid(
     return (record->checksum == Setting_CalcExtensionChecksum(record)) ? 1U : 0U;
 }
 
-static void Setting_BuildExtensionRecord(Setting_ExtensionRecord *record)
-{
-    memset(record, 0, sizeof(*record));
-    record->magic = SETTING_EXTENSION_MAGIC;
-    record->version = SETTING_EXTENSION_VERSION;
-    record->length = (uint16_t)sizeof(*record);
-    record->immediate_award =
-        (uint8_t)s_setting_value[SETTING_PARAM_IMMEDIATE_AWARD];
-    record->immediate_award_inverse =
-        (uint8_t)(record->immediate_award ^ 0xFFU);
-    record->recovery_drop = (uint8_t)s_setting_value[SETTING_PARAM_RECOVERY_DROP];
-    record->generation = (uint8_t)(s_extension_generation + 1U);
-    record->checksum = Setting_CalcExtensionChecksum(record);
-}
-
-/**
- * @brief 参数设置与持久化：设置（对应符号 Setting_IsTicketRatioCompatible）。
- * @调用关系 直接调用者：setting.c:Setting_NormalizeAwardTicketPair、setting.c:Setting_SetValue。
- * @param award_mode 按值传入；函数内部修改不会回写调用方变量。
- * @param tickets_per_coin 按值传入；函数内部修改不会回写调用方变量。
- * @return 返回值含义由声明类型和调用处分支共同约定；0/1 通常表示失败/成功或否/是。
- * @note 位移及按位与/或用于寄存器、掩码或小端字段拼装，不是逻辑与/或。
- * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
- */
-static uint8_t Setting_IsTicketRatioCompatible(uint16_t award_mode,
-                                               uint16_t tickets_per_coin)
-{
-    if (award_mode == SETTING_AWARD_MODE_TICKET)
-    {
-        return ((tickets_per_coin >= SETTING_TICKET_ONLY_TICKETS_MIN) &&
-                (tickets_per_coin <= SETTING_TICKET_ONLY_TICKETS_MAX)) ? 1U : 0U;
-    }
-
-    if (award_mode == SETTING_AWARD_MODE_COIN_AND_TICKET)
-    {
-        return ((tickets_per_coin >= SETTING_COMBINED_TICKETS_MIN) &&
-                (tickets_per_coin <= SETTING_COMBINED_TICKETS_MAX)) ? 1U : 0U;
-    }
-
-    return 1U;
-}
-
-/**
- * @brief 参数设置与持久化：读取（对应符号 Setting_GetTicketRatioDefaultForMode）。
- * @调用关系 直接调用者：setting.c:Setting_NormalizeAwardTicketPair、setting.c:Setting_SetValue。
- * @param award_mode 按值传入；函数内部修改不会回写调用方变量。
- * @return 返回值含义由声明类型和调用处分支共同约定；0/1 通常表示失败/成功或否/是。
- * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
- */
-static uint16_t Setting_GetTicketRatioDefaultForMode(uint16_t award_mode)
-{
-    return (award_mode == SETTING_AWARD_MODE_COIN_AND_TICKET) ?
-           SETTING_COMBINED_TICKETS_DEFAULT :
-           SETTING_TICKET_ONLY_TICKETS_DEFAULT;
-}
-
-/**
- * @brief 参数设置与持久化：设置（对应符号 Setting_NormalizeAwardTicketPair）。
- * @调用关系 直接调用者：setting.c:Setting_NormalizeAll。
- * @局部状态 主要临时变量：award_mode、tickets_per_coin；均只在本次调用中有效。
- * @return 返回值含义由声明类型和调用处分支共同约定；0/1 通常表示失败/成功或否/是。
- * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
- */
-static uint8_t Setting_NormalizeAwardTicketPair(void)
-{
-    uint16_t award_mode;
-    uint16_t tickets_per_coin;
-
-    award_mode = s_setting_value[SETTING_PARAM_AWARD_MODE];
-    tickets_per_coin = s_setting_value[SETTING_PARAM_TICKETS_PER_COIN];
-    if (Setting_IsTicketRatioCompatible(award_mode, tickets_per_coin) != 0U)
-    {
-        return 0U;
-    }
-
-    s_setting_value[SETTING_PARAM_TICKETS_PER_COIN] =
-        Setting_GetTicketRatioDefaultForMode(award_mode);
-    return 1U;
-}
 
 /**
  * @brief 判断某个 P 参数值是否在产品表格允许范围内。
@@ -273,7 +194,9 @@ static uint8_t Setting_IsValueAllowed(uint8_t index, uint16_t value)
                   SETTING_MAJOR_DRAW_COINS_STEP) == 0U)) ? 1U : 0U;
     if (index == SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL)
         return ((value >= SETTING_MAJOR_POOL_STAKE_MIN) &&
-                (value <= SETTING_MAJOR_POOL_STAKE_MAX)) ? 1U : 0U;
+                (value <= SETTING_MAJOR_POOL_STAKE_MAX) &&
+                (((value - SETTING_MAJOR_POOL_STAKE_MIN) %
+                  SETTING_MAJOR_POOL_STAKE_STEP) == 0U)) ? 1U : 0U;
     switch (index)
     {
         case 0U:
@@ -291,18 +214,22 @@ static uint8_t Setting_IsValueAllowed(uint8_t index, uint16_t value)
             return ((value >= 1U) && (value <= 10U)) ? 1U : 0U;
 
         case 3U:
-            return ((value >= 1U) && (value <= 5U)) ? 1U : 0U;
+            return ((value >= 1U) && (value <= 10U)) ? 1U : 0U;
 
         case SETTING_PARAM_LOTTERY_DIFFICULTY:
             return ((value >= SETTING_LOTTERY_DIFFICULTY_MIN) &&
                     (value <= SETTING_LOTTERY_DIFFICULTY_MAX)) ? 1U : 0U;
 
         case 4U:
-            return ((value >= 85U) && (value <= 98U)) ? 1U : 0U;
+            return ((value >= 80U) && (value <= 99U)) ? 1U : 0U;
 
-        case 5U:
-            return (((value >= 1U) && (value <= 10U)) ||
-                    ((value >= 24U) && (value <= 50U))) ? 1U : 0U;
+        case SETTING_PARAM_TICKETS_PER_COIN:
+            return ((value >= SETTING_TICKET_ONLY_TICKETS_MIN) &&
+                    (value <= SETTING_TICKET_ONLY_TICKETS_MAX)) ? 1U : 0U;
+
+        case SETTING_PARAM_COMBINED_TICKETS_PER_COIN:
+            return ((value >= SETTING_COMBINED_TICKETS_MIN) &&
+                    (value <= SETTING_COMBINED_TICKETS_MAX)) ? 1U : 0U;
 
         case 9U:
             return (value <= 2U) ? 1U : 0U;
@@ -351,7 +278,7 @@ static uint8_t Setting_IsValueAllowed(uint8_t index, uint16_t value)
  * 逻辑说明：
  * - 枚举型参数如果不合法，直接回到该 P 的默认值。
  * - 范围型参数如果低于下限取下限，高于上限取上限。
- * - P6 有 1~10 和 24~50 两段；落在 11~23 时按距离吸附到 10 或 24。
+ * - P4和P18分别限制到自己的连续范围，不再因切换P1而互相改写。
  */
 /**
  * @brief  将参数值限制到产品允许范围
@@ -380,7 +307,10 @@ static uint16_t Setting_NormalizeValue(uint8_t index, uint16_t value)
             return SETTING_MAJOR_POOL_STAKE_MIN;
         if (value > SETTING_MAJOR_POOL_STAKE_MAX)
             return SETTING_MAJOR_POOL_STAKE_MAX;
-        return value;
+        return (uint16_t)(SETTING_MAJOR_POOL_STAKE_MIN +
+                          (((value - SETTING_MAJOR_POOL_STAKE_MIN) /
+                            SETTING_MAJOR_POOL_STAKE_STEP) *
+                           SETTING_MAJOR_POOL_STAKE_STEP));
     }
     if (Setting_IsValueAllowed(index, value) != 0U)
     {
@@ -405,9 +335,9 @@ static uint16_t Setting_NormalizeValue(uint8_t index, uint16_t value)
             {
                 return 1U;
             }
-            if (value > 5U)
+            if (value > 10U)
             {
-                return 5U;
+                return 10U;
             }
             break;
 
@@ -423,33 +353,28 @@ static uint16_t Setting_NormalizeValue(uint8_t index, uint16_t value)
             break;
 
         case 4U:
-            if (value < 85U)
+            if (value < 80U)
             {
-                return 85U;
+                return 80U;
             }
-            if (value > 98U)
+            if (value > 99U)
             {
-                return 98U;
+                return 99U;
             }
             break;
 
-        case 5U:
-            if (value < 1U)
-            {
-                return 1U;
-            }
-            if (value <= 10U)
-            {
-                return value;
-            }
-            if (value < 24U)
-            {
-                return ((uint16_t)(value - 10U) < (uint16_t)(24U - value)) ? 10U : 24U;
-            }
-            if (value > 50U)
-            {
-                return 50U;
-            }
+        case SETTING_PARAM_TICKETS_PER_COIN:
+            if (value < SETTING_TICKET_ONLY_TICKETS_MIN)
+                return SETTING_TICKET_ONLY_TICKETS_MIN;
+            if (value > SETTING_TICKET_ONLY_TICKETS_MAX)
+                return SETTING_TICKET_ONLY_TICKETS_MAX;
+            break;
+
+        case SETTING_PARAM_COMBINED_TICKETS_PER_COIN:
+            if (value < SETTING_COMBINED_TICKETS_MIN)
+                return SETTING_COMBINED_TICKETS_MIN;
+            if (value > SETTING_COMBINED_TICKETS_MAX)
+                return SETTING_COMBINED_TICKETS_MAX;
             break;
 
         case 11U:
@@ -525,11 +450,6 @@ static uint8_t Setting_NormalizeAll(void)
             s_setting_value[i] = normalized;
             changed = 1U;
         }
-    }
-
-    if (Setting_NormalizeAwardTicketPair() != 0U)
-    {
-        changed = 1U;
     }
 
     return changed;
@@ -662,6 +582,7 @@ static void Setting_CopyRecordToRam(const Setting_Record *record)
     uint16_t stored_background_volume;            // 已保存背景音量，范围：0~30
     uint16_t stored_major_draw_coins;             // 已保存D池机会门槛，单位：币
     uint16_t stored_major_pool_stake;             // 已保存D池押分入池间隔，单位：币
+    uint16_t stored_combined_tickets;              // 已保存P18出币＋出票比例，单位：张/币
 
     for (i = 0U; i < SETTING_STORED_PARAM_COUNT; i++)
     {
@@ -795,6 +716,28 @@ static void Setting_CopyRecordToRam(const Setting_Record *record)
                                stored_major_pool_stake) :
         SETTING_MAJOR_POOL_STAKE_DEFAULT;
 
+    stored_combined_tickets = (uint16_t)record->reserved[23] |
+                              ((uint16_t)record->reserved[24] << 8U);
+    if (record->reserved[25] == SETTING_COMBINED_TICKETS_RESERVED_MARK)
+    {
+        s_setting_value[SETTING_PARAM_COMBINED_TICKETS_PER_COIN] =
+            Setting_NormalizeValue(SETTING_PARAM_COMBINED_TICKETS_PER_COIN,
+                                   stored_combined_tickets);
+    }
+    else if (s_setting_value[SETTING_PARAM_AWARD_MODE] ==
+             SETTING_AWARD_MODE_COIN_AND_TICKET)
+    {
+        /* 旧版P1=3共用P4；第一次升级时继承旧比例，避免玩法突变。 */
+        s_setting_value[SETTING_PARAM_COMBINED_TICKETS_PER_COIN] =
+            Setting_NormalizeValue(SETTING_PARAM_COMBINED_TICKETS_PER_COIN,
+                                   s_setting_value[SETTING_PARAM_TICKETS_PER_COIN]);
+    }
+    else
+    {
+        s_setting_value[SETTING_PARAM_COMBINED_TICKETS_PER_COIN] =
+            SETTING_COMBINED_TICKETS_DEFAULT;
+    }
+
     s_setting_value[SETTING_PARAM_RS485_ADDRESS] =
         MachineAddress_GetModeValue();
 }
@@ -809,56 +752,6 @@ static void Setting_CopyRecordToRam(const Setting_Record *record)
  * @param  record 输出记录；不得为NULL
  * @retval None
  */
-static void Setting_BuildRecord(Setting_Record *record)
-{
-    uint8_t i;                                     // 参数索引，数组下标
-
-    memset(record, 0, sizeof(Setting_Record));
-    record->magic = SETTING_MAGIC;
-    record->version = SETTING_VERSION;
-    record->length = SETTING_RECORD_LEN;
-
-    for (i = 0U; i < SETTING_STORED_PARAM_COUNT; i++)
-    {
-        record->value[i] = s_setting_value[i];
-    }
-    record->value[SETTING_PARAM_CLEAR_ACCOUNT] = 0U;
-    record->value[SETTING_PARAM_FACTORY_RESET] = 0U;
-
-    record->reserved[0] = (uint8_t)s_setting_value[SETTING_PARAM_VOLUME];
-    record->reserved[1] = (uint8_t)(s_setting_value[SETTING_PARAM_VOLUME] >> 8U);
-    record->reserved[2] = SETTING_VOLUME_LEVEL_MARK;
-    record->reserved[3] = (uint8_t)s_setting_value[SETTING_PARAM_JACKPOT_BASE];
-    record->reserved[4] = (uint8_t)(s_setting_value[SETTING_PARAM_JACKPOT_BASE] >> 8U);
-    record->reserved[5] = SETTING_JACKPOT_RESERVED_MARK;
-    record->reserved[6] = (uint8_t)(s_setting_value[SETTING_PARAM_CARD_RATIO] /
-                                    SETTING_CARD_RATIO_FACTOR);
-    record->reserved[7] = (uint8_t)(s_setting_value[SETTING_PARAM_CARD_RATIO] %
-                                    SETTING_CARD_RATIO_FACTOR);
-    record->reserved[8] = SETTING_CARD_RATIO_RESERVED_MARK;
-    record->reserved[9] = (uint8_t)s_background_volume;
-    record->reserved[10] = (uint8_t)(s_background_volume >> 8U);
-    record->reserved[11] = SETTING_BACKGROUND_VOLUME_MARK;
-    record->reserved[12] =
-        (uint8_t)s_setting_value[SETTING_PARAM_STANDBY_SOUND_ENABLE];
-    record->reserved[13] = SETTING_STANDBY_SOUND_RESERVED_MARK;
-    record->reserved[14] =
-        (uint8_t)s_setting_value[SETTING_PARAM_JACKPOT_COINS_PER_POINT];
-    record->reserved[15] =
-        (uint8_t)(s_setting_value[SETTING_PARAM_JACKPOT_COINS_PER_POINT] >> 8U);
-    record->reserved[16] = SETTING_JACKPOT_CONTRIBUTION_RESERVED_MARK;
-    record->reserved[17] =
-        (uint8_t)s_setting_value[SETTING_PARAM_MAJOR_DRAW_COINS];
-    record->reserved[18] =
-        (uint8_t)(s_setting_value[SETTING_PARAM_MAJOR_DRAW_COINS] >> 8U);
-    record->reserved[19] = SETTING_MAJOR_DRAW_RESERVED_MARK;
-    record->reserved[20] =
-        (uint8_t)s_setting_value[SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL];
-    record->reserved[21] = (uint8_t)(
-        s_setting_value[SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL] >> 8U);
-    record->reserved[22] = SETTING_MAJOR_POOL_STAKE_RESERVED_MARK;
-    record->checksum = Setting_CalcChecksum(record);
-}
 
 /**
  * @brief 参数设置与持久化：设置（对应符号 Setting_ApplyVolume）。
@@ -910,7 +803,6 @@ static uint8_t Setting_LoadExtension(void)
     {
         extension = extension_other;
         extension_valid = 1U;
-        s_extension_active_slot = 1U;
     }
     if (extension_valid == 0U)
     {
@@ -922,10 +814,8 @@ static uint8_t Setting_LoadExtension(void)
         return 0U;
     }
 
-    s_extension_present = 1U;
     if (extension.version == SETTING_EXTENSION_VERSION)
     {
-        s_extension_generation = extension.generation;
     }
     s_setting_value[SETTING_PARAM_IMMEDIATE_AWARD] = extension.immediate_award;
     if (extension.version != SETTING_EXTENSION_LEGACY_VERSION)
@@ -942,6 +832,46 @@ static uint8_t Setting_LoadExtension(void)
  * @note 位移及按位与/或用于寄存器、掩码或小端字段拼装，不是逻辑与/或。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
+/* 产品版只保存12项持续参数和背景音量。清账/恢复请求不落盘；
+ * 机台联机配置由machine_address独立保存，隐藏算法参数使用固定默认值。
+ * 新槽位复用已停用的送灯统计区，不接触旧设置，迁移断电可重试。 */
+typedef struct
+{
+    uint32_t magic;
+    uint32_t sequence;
+    uint16_t value[12];
+    uint16_t background;
+    uint16_t reserved;
+    uint32_t checksum;
+} Setting_ProductRecord;
+static const uint8_t s_product_params[12] = {0U,2U,3U,4U,5U,19U,14U,29U,16U,18U,12U,15U};
+static uint32_t s_product_sequence;
+static uint8_t s_product_next_slot;
+static uint32_t Setting_ProductChecksum(const Setting_ProductRecord *r)
+{
+    const uint8_t *b = (const uint8_t *)r;
+    uint32_t h = 2166136261UL;
+    uint16_t i;
+    for (i=0U; i<offsetof(Setting_ProductRecord, checksum); i++) h=(h^b[i])*16777619UL;
+    return h;
+}
+static uint8_t Setting_ProductLoad(void)
+{
+    Setting_ProductRecord a,b;
+    const Setting_ProductRecord *r;
+    uint8_t va,vb,i;
+    if (!Eeprom_Read(0x0380U,(uint8_t *)&a,sizeof(a)) ||
+        !Eeprom_Read(0x03B0U,(uint8_t *)&b,sizeof(b))) return 0U;
+    va=(a.magic==0x31504653UL && a.checksum==Setting_ProductChecksum(&a));
+    vb=(b.magic==0x31504653UL && b.checksum==Setting_ProductChecksum(&b));
+    if (!va && !vb) return 0U;
+    r=(vb && (!va || (int32_t)(b.sequence-a.sequence)>0)) ? &b : &a;
+    for(i=0U;i<12U;i++) s_setting_value[s_product_params[i]]=Setting_NormalizeValue(s_product_params[i],r->value[i]);
+    s_background_volume=(r->background<=30U)?r->background:2U;
+    s_product_sequence=r->sequence;
+    s_product_next_slot=(r==&a)?1U:0U;
+    return 1U;
+}
 void Setting_Init(void)
 {
     Setting_Record record;
@@ -955,9 +885,6 @@ void Setting_Init(void)
         MachineAddress_GetModeValue();
     s_setting_ready = 0U;
     s_primary_record_valid = 0U;
-    s_extension_present = 0U;
-    s_extension_active_slot = 0U;
-    s_extension_generation = 0U;
 
     if ((Eeprom_IsReady() == 0U) && (Eeprom_Check() == 0U))
     {
@@ -965,6 +892,12 @@ void Setting_Init(void)
         return;
     }
 
+    if (Setting_ProductLoad() != 0U)
+    {
+        s_setting_ready=1U;
+        Setting_ApplyVolume();
+        return;
+    }
     extension_valid = Setting_LoadExtension();
     memset(&record, 0, sizeof(record));
     memset(&mirror_record, 0, sizeof(mirror_record));
@@ -1002,12 +935,15 @@ void Setting_Init(void)
             (record.reserved[11] != SETTING_BACKGROUND_VOLUME_MARK) ||
             (record.reserved[13] != SETTING_STANDBY_SOUND_RESERVED_MARK) ||
             (record.reserved[16] != SETTING_JACKPOT_CONTRIBUTION_RESERVED_MARK) ||
+            (record.reserved[25] != SETTING_COMBINED_TICKETS_RESERVED_MARK) ||
             (extension_valid == 0U) ||
             (s_primary_record_valid == 0U) ||
             (mirror_needs_sync != 0U))
         {
             (void)Setting_SaveNow();
         }
+        /* 首次从旧记录迁移；下一次启动只读精简记录。 */
+        (void)Setting_SaveNow();
         Setting_ApplyVolume();
         return;
     }
@@ -1102,7 +1038,7 @@ uint16_t Setting_GetValue(uint8_t index)
 /**
  * @brief 参数设置与持久化：设置（对应符号 Setting_SetValue）。
  * @调用关系 直接调用者：game.c:Game_ProcessClearAccountRequest、jackpot.c:Jackpot_SlaveTask、remote_config.c:Remote_MapSetStatus、setting.c:Setting_AdjustValue、setting.c:Setting_AdjustCardRatio、setting.c:Setting_SetCardRatioPair。
- * @局部状态 主要临时变量：paired_ticket_value；均只在本次调用中有效。
+ * @局部状态 主要临时变量：previous_value；均只在本次调用中有效。
  * @param index 按值传入；函数内部修改不会回写调用方变量。
  * @param value 按值传入；函数内部修改不会回写调用方变量。
  * @note 位移及按位与/或用于寄存器、掩码或小端字段拼装，不是逻辑与/或。
@@ -1110,7 +1046,6 @@ uint16_t Setting_GetValue(uint8_t index)
  */
 void Setting_SetValue(uint8_t index, uint16_t value)
 {
-    uint16_t paired_ticket_value;
     uint16_t previous_value;
 
     if (index >= SETTING_PARAM_COUNT)
@@ -1131,26 +1066,7 @@ void Setting_SetValue(uint8_t index, uint16_t value)
         }
         return;
     }
-    paired_ticket_value = s_setting_value[SETTING_PARAM_TICKETS_PER_COIN];
-    if (index == SETTING_PARAM_AWARD_MODE)
-    {
-        if (Setting_IsTicketRatioCompatible(value, paired_ticket_value) == 0U)
-        {
-            paired_ticket_value = Setting_GetTicketRatioDefaultForMode(value);
-        }
-    }
-    else if ((index == SETTING_PARAM_TICKETS_PER_COIN) &&
-             (Setting_IsTicketRatioCompatible(
-                  s_setting_value[SETTING_PARAM_AWARD_MODE], value) == 0U))
-    {
-        value = Setting_GetTicketRatioDefaultForMode(
-            s_setting_value[SETTING_PARAM_AWARD_MODE]);
-        paired_ticket_value = value;
-    }
-
-    if ((s_setting_value[index] == value) &&
-        ((index != SETTING_PARAM_AWARD_MODE) ||
-         (s_setting_value[SETTING_PARAM_TICKETS_PER_COIN] == paired_ticket_value)))
+    if (s_setting_value[index] == value)
     {
         if (index == SETTING_PARAM_VOLUME)
         {
@@ -1161,10 +1077,6 @@ void Setting_SetValue(uint8_t index, uint16_t value)
 
     previous_value = s_setting_value[index];
     s_setting_value[index] = value;
-    if (index == SETTING_PARAM_AWARD_MODE)
-    {
-        s_setting_value[SETTING_PARAM_TICKETS_PER_COIN] = paired_ticket_value;
-    }
     if ((Setting_SaveNow() == 0U) &&
         ((index == SETTING_PARAM_IMMEDIATE_AWARD) ||
          (index == SETTING_PARAM_RECOVERY_DROP)))
@@ -1207,7 +1119,8 @@ uint16_t Setting_AdjustValue(uint8_t index, uint8_t increase)
                     value = (uint16_t)(value + SETTING_MAJOR_DRAW_COINS_STEP);
                 break;
             case SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL:
-                if (value < SETTING_MAJOR_POOL_STAKE_MAX) value++;
+                if (value < SETTING_MAJOR_POOL_STAKE_MAX)
+                    value = (uint16_t)(value + SETTING_MAJOR_POOL_STAKE_STEP);
                 break;
             case 0U:
                 value = (value >= 4U) ? 1U : (uint16_t)(value + 1U);
@@ -1230,7 +1143,7 @@ uint16_t Setting_AdjustValue(uint8_t index, uint8_t increase)
                 break;
 
             case 3U:
-                if (value < 5U)
+                if (value < 10U)
                 {
                     value++;
                 }
@@ -1244,41 +1157,18 @@ uint16_t Setting_AdjustValue(uint8_t index, uint8_t increase)
                 break;
 
             case 4U:
-                if (value < 98U)
+                if (value < 99U)
                 {
                     value++;
                 }
                 break;
 
-            case 5U:
-                if (s_setting_value[SETTING_PARAM_AWARD_MODE] ==
-                    SETTING_AWARD_MODE_COIN_AND_TICKET)
-                {
-                    if (value < SETTING_COMBINED_TICKETS_MAX)
-                    {
-                        value++;
-                    }
-                }
-                else if (s_setting_value[SETTING_PARAM_AWARD_MODE] ==
-                         SETTING_AWARD_MODE_TICKET)
-                {
-                    if (value < SETTING_TICKET_ONLY_TICKETS_MAX)
-                    {
-                        value++;
-                    }
-                }
-                else if (value < SETTING_COMBINED_TICKETS_MAX)
-                {
-                    value++;
-                }
-                else if (value == SETTING_COMBINED_TICKETS_MAX)
-                {
-                    value = SETTING_TICKET_ONLY_TICKETS_MIN;
-                }
-                else if (value < SETTING_TICKET_ONLY_TICKETS_MAX)
-                {
-                    value++;
-                }
+            case SETTING_PARAM_TICKETS_PER_COIN:
+                if (value < SETTING_TICKET_ONLY_TICKETS_MAX) value++;
+                break;
+
+            case SETTING_PARAM_COMBINED_TICKETS_PER_COIN:
+                if (value < SETTING_COMBINED_TICKETS_MAX) value++;
                 break;
 
             case 9U:
@@ -1339,7 +1229,8 @@ uint16_t Setting_AdjustValue(uint8_t index, uint8_t increase)
                     value = (uint16_t)(value - SETTING_MAJOR_DRAW_COINS_STEP);
                 break;
             case SETTING_PARAM_MAJOR_POOL_STAKE_INTERVAL:
-                if (value > SETTING_MAJOR_POOL_STAKE_MIN) value--;
+                if (value > SETTING_MAJOR_POOL_STAKE_MIN)
+                    value = (uint16_t)(value - SETTING_MAJOR_POOL_STAKE_STEP);
                 break;
             case 0U:
                 value = (value <= 1U) ? 4U : (uint16_t)(value - 1U);
@@ -1370,41 +1261,18 @@ uint16_t Setting_AdjustValue(uint8_t index, uint8_t increase)
                 break;
 
             case 4U:
-                if (value > 85U)
+                if (value > 80U)
                 {
                     value--;
                 }
                 break;
 
-            case 5U:
-                if (s_setting_value[SETTING_PARAM_AWARD_MODE] ==
-                    SETTING_AWARD_MODE_COIN_AND_TICKET)
-                {
-                    if (value > SETTING_COMBINED_TICKETS_MIN)
-                    {
-                        value--;
-                    }
-                }
-                else if (s_setting_value[SETTING_PARAM_AWARD_MODE] ==
-                         SETTING_AWARD_MODE_TICKET)
-                {
-                    if (value > SETTING_TICKET_ONLY_TICKETS_MIN)
-                    {
-                        value--;
-                    }
-                }
-                else if (value > SETTING_TICKET_ONLY_TICKETS_MIN)
-                {
-                    value--;
-                }
-                else if (value == SETTING_TICKET_ONLY_TICKETS_MIN)
-                {
-                    value = SETTING_COMBINED_TICKETS_MAX;
-                }
-                else if (value > SETTING_COMBINED_TICKETS_MIN)
-                {
-                    value--;
-                }
+            case SETTING_PARAM_TICKETS_PER_COIN:
+                if (value > SETTING_TICKET_ONLY_TICKETS_MIN) value--;
+                break;
+
+            case SETTING_PARAM_COMBINED_TICKETS_PER_COIN:
+                if (value > SETTING_COMBINED_TICKETS_MIN) value--;
                 break;
 
             case 9U:
@@ -1554,6 +1422,14 @@ uint16_t Setting_GetCoinsPerPoint(void)
  */
 uint16_t Setting_GetTicketsPerCoin(void)
 {
+    if (Setting_GetValue(SETTING_PARAM_AWARD_MODE) ==
+        SETTING_AWARD_MODE_COIN_AND_TICKET)
+    {
+        return Setting_NormalizeValue(
+            SETTING_PARAM_COMBINED_TICKETS_PER_COIN,
+            Setting_GetValue(SETTING_PARAM_COMBINED_TICKETS_PER_COIN));
+    }
+
     return Setting_NormalizeValue(SETTING_PARAM_TICKETS_PER_COIN,
                                   Setting_GetValue(SETTING_PARAM_TICKETS_PER_COIN));
 }
@@ -1842,78 +1718,22 @@ uint8_t Setting_IsStandbySoundEnabled(void)
  */
 uint8_t Setting_SaveNow(void)
 {
-    Setting_Record record;
-    Setting_Record verified_record;
-    Setting_ExtensionRecord extension;
-    Setting_ExtensionRecord verified_extension;
-    uint16_t extension_addr;
-    uint8_t target_slot;
-
-    if ((Eeprom_IsReady() == 0U) && (Eeprom_Check() == 0U))
-    {
-        s_setting_ready = 0U;
-        return 0U;
-    }
-
-    Setting_BuildRecord(&record);
-    /* 镜像是唯一有效副本时，先修复主槽；不能先覆盖唯一的镜像。 */
-    if (s_primary_record_valid == 0U)
-    {
-        if ((Eeprom_Write(SETTING_EEPROM_ADDR, (const uint8_t *)&record,
-                          (uint16_t)sizeof(record)) == 0U) ||
-            (Eeprom_Read(SETTING_EEPROM_ADDR, (uint8_t *)&verified_record,
-                         (uint16_t)sizeof(verified_record)) == 0U) ||
-            (memcmp(&verified_record, &record, sizeof(record)) != 0))
-        {
-            s_setting_ready = 0U;
-            return 0U;
-        }
-        s_primary_record_valid = 1U;
-    }
-    if ((Eeprom_Write(SETTING_EEPROM_MIRROR_ADDR, (const uint8_t *)&record,
-                      (uint16_t)sizeof(record)) == 0U) ||
-        (Eeprom_Read(SETTING_EEPROM_MIRROR_ADDR, (uint8_t *)&verified_record,
-                     (uint16_t)sizeof(verified_record)) == 0U) ||
-        (memcmp(&verified_record, &record, sizeof(record)) != 0))
-    {
-        s_setting_ready = 0U;
-        return 0U;
-    }
-    if ((Eeprom_Write(SETTING_EEPROM_ADDR, (const uint8_t *)&record,
-                      (uint16_t)sizeof(record)) == 0U) ||
-        (Eeprom_Read(SETTING_EEPROM_ADDR, (uint8_t *)&verified_record,
-                     (uint16_t)sizeof(verified_record)) == 0U) ||
-        (memcmp(&verified_record, &record, sizeof(record)) != 0))
-    {
-        s_primary_record_valid = 0U;
-        s_setting_ready = 0U;
-        return 0U;
-    }
-
-    Setting_BuildExtensionRecord(&extension);
-    target_slot = (s_extension_present != 0U) ?
-                  (uint8_t)(s_extension_active_slot ^ 1U) : 0U;
-    extension_addr = (target_slot == 0U) ?
-                     SETTING_EXTENSION_SLOT0_ADDR :
-                     SETTING_EXTENSION_SLOT1_ADDR;
-    if (Eeprom_Write(extension_addr,
-                     (const uint8_t *)&extension,
-                     (uint16_t)sizeof(extension)) == 0U)
-    {
-        s_setting_ready = 0U;
-        return 0U;
-    }
-    if ((Eeprom_Read(extension_addr, (uint8_t *)&verified_extension,
-                     (uint16_t)sizeof(verified_extension)) == 0U) ||
-        (memcmp(&verified_extension, &extension, sizeof(extension)) != 0))
-    {
-        s_setting_ready = 0U;
-        return 0U;
-    }
-
-    s_extension_present = 1U;
-    s_extension_active_slot = target_slot;
-    s_extension_generation = extension.generation;
-    s_setting_ready = 1U;
+    Setting_ProductRecord record, verified;
+    uint16_t addr;
+    uint8_t i;
+    if ((Eeprom_IsReady()==0U) && (Eeprom_Check()==0U)) return 0U;
+    memset(&record,0,sizeof(record));
+    record.magic=0x31504653UL;
+    record.sequence=s_product_sequence+1U;
+    for(i=0U;i<12U;i++) record.value[i]=s_setting_value[s_product_params[i]];
+    record.background=s_background_volume;
+    record.checksum=Setting_ProductChecksum(&record);
+    addr=(s_product_next_slot==0U)?0x0380U:0x03B0U;
+    if (!Eeprom_Write(addr,(const uint8_t *)&record,sizeof(record)) ||
+        !Eeprom_Read(addr,(uint8_t *)&verified,sizeof(verified)) ||
+        memcmp(&record,&verified,sizeof(record))!=0) { s_setting_ready=0U; return 0U; }
+    s_product_sequence=record.sequence;
+    s_product_next_slot^=1U;
+    s_setting_ready=1U;
     return 1U;
 }

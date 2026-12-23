@@ -16,13 +16,28 @@ def main() -> None:
     parser.add_argument("--id", required=True)
     parser.add_argument("--variant", choices=("FUAH", "NO_FUAH"), default="FUAH")
     parser.add_argument("--registry", type=Path, default=root / "产品表" / "devices.csv")
+    parser.add_argument(
+        "--source-iap", type=Path,
+        help="可选：指定首次初始化卡使用的通用 IAP 目录；不填时沿用普通版目录",
+    )
+    parser.add_argument(
+        "--app-a", type=Path,
+        help="可选：指定合并 HEX 使用的 App A；不填时沿用普通 joker-v1 固件",
+    )
+    parser.add_argument(
+        "--output-label",
+        help="可选：新板初始化输出目录名称，例如 SIG_FUAH",
+    )
     args = parser.parse_args()
     uid, key = find_device(args.registry, args.id)
     identity = build_identity(uid, args.id, key)
-    source_iap = root / "Release" / "通用升级包" / args.variant / "IAP"
+    source_iap = args.source_iap or (
+        root / "Release" / "通用升级包" / args.variant / "IAP"
+    )
     if not (source_iap / "UPDATE.SEC").exists():
         raise FileNotFoundError("请先生成当前版本的通用升级包")
-    out = root / "Release" / "新板初始化" / args.id / args.variant
+    output_label = args.output_label or args.variant
+    out = root / "Release" / "新板初始化" / args.id / output_label
     iap = out / "IAP"
     if iap.exists():
         shutil.rmtree(iap)
@@ -34,11 +49,14 @@ def main() -> None:
         intel_hex([(IDENTITY_ADDRESS, identity)]), encoding="ascii"
     )
 
-    app_root = joker_root / "joker-v1" / "Output"
-    if args.variant == "FUAH":
-        app_a_path = app_root / "IAP_A" / "IAP_A.bin"
+    if args.app_a:
+        app_a_path = args.app_a
     else:
-        app_a_path = app_root / "NO_LOCK_IAP_A" / "NO_LOCK_IAP_A.bin"
+        app_root = joker_root / "joker-v1" / "Output"
+        if args.variant == "FUAH":
+            app_a_path = app_root / "IAP_A" / "IAP_A.bin"
+        else:
+            app_a_path = app_root / "NO_LOCK_IAP_A" / "NO_LOCK_IAP_A.bin"
     app_a = app_a_path.read_bytes()
     validate_image(app_a, 0)
     for build in ("DEV", "PROD"):

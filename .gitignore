@@ -56,3 +56,7 @@ desktop.ini
 .vscode/
 .idea/
 
+
+# Local manuals and desktop test executables
+joker-v1/Docs/*.docx
+handheld/Tests/*.exe
