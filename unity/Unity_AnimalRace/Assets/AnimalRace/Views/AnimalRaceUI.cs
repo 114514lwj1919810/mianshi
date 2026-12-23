@@ -1,7 +1,8 @@
 using UnityEngine;
 
-public sealed class AnimalRaceUI : MonoBehaviour
+public sealed partial class AnimalRaceUI : MonoBehaviour
 {
+    private float VisualTime { get { return displayController!=null?displayController.PresentationTime:Time.unscaledTime; } }
     public const float FinishShutterCloseStartSeconds = 0f;
     public const float FinishShutterClosedSeconds = 0.38f;
     public const float FinishShutterOpenStartSeconds = 0.54f;
@@ -10,7 +11,9 @@ public sealed class AnimalRaceUI : MonoBehaviour
     public const float HistoryPanelSlideSeconds = 0.30f;
     public const float SelectedRunSpeedScale = 0.50f;
     public const float WinnerRunSpeedScale = 0.50f;
-    private const float FinishShutterMinimumOpen = 0f;
+    public const float StationaryFramesPerSecond=8f;
+    public const float GiraffeRunLowering=2f;
+    private const float FinishShutterMinimumOpen = 0.10f;
     private const float WorldMinX = -375f;
     private const float WorldMaxX = RaceCourseGeometry.WorldMaxX;
     private const float WorldWidth = WorldMaxX - WorldMinX;
@@ -70,14 +73,16 @@ public sealed class AnimalRaceUI : MonoBehaviour
         new Rect(1858f / 2172f, 248f / 724f, 257f / 2172f, 277f / 724f)
     };
 
-    private static readonly float[] BottomPortraitY =
+    // Full ROM cells, independently stretched to the photographed cabinet.
+    // Transparent cell padding is intentional; the score plate hides the neck.
+    private static readonly Rect[] BottomPortraitBounds =
     {
-        379f, 383f, 385f, 376f, 375f, 382f
-    };
-
-    private static readonly float[] BottomPortraitHeight =
-    {
-        82f, 83f, 66f, 74f, 73f, 71f
+        new Rect(-15.480f, 369.953f, 118.938f, 109.241f),
+        new Rect(90.224f, 372.214f, 121.811f, 111.452f),
+        new Rect(205.239f, 374.166f, 110.467f, 96.292f),
+        new Rect(306.438f, 370.026f, 120.178f, 110.715f),
+        new Rect(417.150f, 377.533f, 120.128f, 111.024f),
+        new Rect(523.554f, 373.311f, 124.786f, 114.695f)
     };
 
     private static readonly int[] RecoveredAvatarFrameStartX =
@@ -117,7 +122,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
     private static readonly float[] RunFramesPerSecond =
     {
-        12f, 10f, 11f, 13f, 11f, 10f
+        10f, 9f, 10f, 11f, 10f, 9f
     };
 
     public Font uiFont;
@@ -141,6 +146,12 @@ public sealed class AnimalRaceUI : MonoBehaviour
     }
     public Texture2D[] animalPortraits;
     public Texture2D[] animalRunFrames;
+    public float[] finishSheetLeadingUv;
+    public float[] finishFlatLeadingUv;
+    public float[] runBodyTopUv;
+    public Texture2D[] groundedRunArtwork;
+    public Texture2D[] groundedIdleArtwork,groundedActionArtwork;
+    public float giraffeRunHeightOffset;
     public Texture2D[] animalFallFrames;
     public Texture2D[] animalJumpFrames;
     public Texture2D[] animalBallFrames;
@@ -170,6 +181,10 @@ public sealed class AnimalRaceUI : MonoBehaviour
     public Texture2D originalSmallPlaque;
     public Texture2D originalFinishLine;
     public Texture2D originalFinishRanks;
+    public Texture2D originalWinnerFrame;
+    public Texture2D originalStartLetters;
+    public Texture2D originalBetPrompt;
+    private GUIStyle linkStatusStyle;
 
     public int ForcedSceneIndex = -1;
 
@@ -214,7 +229,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
     private Texture2D panelTexture;
     private Texture2D selectedTexture;
     private readonly Texture2D[] clippedHistoryPortraits = new Texture2D[6];
-    private readonly Texture2D[] clippedBottomPortraits = new Texture2D[6];
+    private Texture2D bottomRomPortraitStrip;
 
     public DisplayStateController DisplayController
     {
@@ -296,15 +311,22 @@ public sealed class AnimalRaceUI : MonoBehaviour
         }
     }
 
+    private readonly int[] frameBets=new int[6],frameOdds=new int[6],frameHistory=new int[10];
     private void OnGUI()
     {
+        if (Event.current.type != EventType.Repaint) return;
         if (displayController == null)
         {
             return;
         }
+        displayController.CopyDisplayArrays(frameBets,frameOdds,frameHistory);
 
         EnsureStyles();
         Matrix4x4 previousMatrix = GUI.matrix;
+        if(displayController.CurrentPage==DisplayPage.Loading || !displayController.HandshakeComplete || (Application.isPlaying && !ArtworkReady)) {
+            GUI.matrix=Matrix4x4.TRS(Vector3.zero,Quaternion.identity,new Vector3(Screen.width/1280f,Screen.height/720f,1f));
+            DrawConnectionScreen(); GUI.matrix=previousMatrix; return;
+        }
         if (HasRecoveredOriginalArtwork())
         {
             GUI.matrix = Matrix4x4.TRS(
@@ -312,12 +334,15 @@ public sealed class AnimalRaceUI : MonoBehaviour
                 Quaternion.identity,
                 new Vector3(Screen.width / 640f, Screen.height / 480f, 1f));
             DrawRecoveredOriginalFrame();
+            DrawBettingCountdown();
+            DrawAttractPrompts();
 
             GUI.matrix = Matrix4x4.TRS(
                 Vector3.zero,
                 Quaternion.identity,
                 new Vector3(Screen.width / 1280f, Screen.height / 720f, 1f));
             DrawActiveOverlay();
+            DrawJackpotFireworks();
         }
         else
         {
@@ -330,6 +355,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
             DrawBettingSlots();
             DrawTopBar();
             DrawActiveOverlay();
+            DrawJackpotFireworks();
         }
 
         GUI.matrix = previousMatrix;
@@ -349,11 +375,57 @@ public sealed class AnimalRaceUI : MonoBehaviour
                originalOddsGlyphs != null;
     }
 
+    private uint warmupRound;
+    private float warmupStart;
+    private bool warmupActive;
+    private float warmupBlend;
+    private void UpdateLinkedRun()
+    {
+        var n=displayController.Network;
+        var page=displayController.CurrentPage;
+        warmupActive=n.WarmingUp && (page==DisplayPage.Betting || page==DisplayPage.Idle);
+        if(!n.Mode || !n.Participating || n.Round!=warmupRound || n.Phase==1 || n.Phase>=5)
+            warmupRound=0;
+        if(warmupActive && warmupRound==0) {
+            warmupRound=n.Round;
+            warmupStart=VisualTime;
+        }
+        warmupBlend=0f;
+        if(warmupRound==0 || animationController==null) return;
+        if(warmupActive || (n.Phase==4 && (page==DisplayPage.Betting || page==DisplayPage.Idle)))
+            warmupBlend=1f;
+        else if(n.Phase==4 && page==DisplayPage.Race && !animationController.IsJackpotIntro)
+            warmupBlend=1f-Mathf.SmoothStep(0f,1f,animationController.Progress01/.12f);
+    }
+
     private void DrawRecoveredOriginalFrame()
     {
+        if(CanShowAttract() && displayController.Attract.Phase==2) {
+            DrawRecoveredScene(displayController.Attract.Scene,0f);
+            DrawRecoveredTrackMarker(500f,false,false);
+            int animal=displayController.Attract.Animal;
+            DrawAnimalFrame(GetAnimalTexture(animalRunSheets,animal),GetRunningSpriteFrame(animal,6f,4),4,
+                AttractAnimalBounds,false,0f,1f,animal,0,false);
+            return;
+        }
+        UpdateLinkedRun();
         int sceneIndex = GetActiveSceneIndex();
         float cameraLeft = ActiveCameraLeft;
         DrawRecoveredScene(sceneIndex, cameraLeft);
+        if(animationController!=null && animationController.IsJackpotIntro) {
+            DrawJackpotIntro(animationController.JackpotIntroElapsed);
+            DrawRecoveredTopBar(); DrawRecoveredBettingSlots();
+            DrawJackpotIntroFireworks(animationController.JackpotIntroElapsed); return;
+        }
+
+        if (ShouldShowRecoveryWinner(displayController.CurrentPage, displayController.RecoveredWin, displayController.WinPoints))
+        {
+            DrawRecoveredTrackMarker(110f, true, true);
+            DrawWinnerCollectionCards();
+            DrawRecoveredTopBar();
+            DrawRecoveredBettingSlots();
+            return;
+        }
 
         DrawRecoveredHistoryPanelAnimated();
 
@@ -378,7 +450,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         {
             Rect pond = ActiveCourse.PondWorldBounds;
             pond.x = WorldToScreenX(pond.x, cameraLeft);
-            GUI.DrawTexture(pond, lilyPadPoolTexture, ScaleMode.StretchToFill, true);
+            SmoothArtwork.DrawTexture(pond, lilyPadPoolTexture, ScaleMode.StretchToFill, true);
         }
         for (int index = 0; index < AnimalCatalog.Count; index++)
         {
@@ -386,8 +458,15 @@ public sealed class AnimalRaceUI : MonoBehaviour
             DrawRecoveredObstacle(sceneIndex, animalId, cameraLeft);
             float animalWorldX = GetActiveWorldX(animalId);
             float racerCenterX = WorldToScreenX(animalWorldX, cameraLeft);
+            if(warmupBlend>0f) {
+                float t=Mathf.Max(0f,VisualTime-warmupStart);
+                // Keep the opening pack before the first obstacle. Fade the offset into the real course.
+                racerCenterX-=warmupBlend*Mathf.SmoothStep(0f,1f,t/1.1f)*
+                    (42f+5f*Mathf.Sin(t*2.3f+animalId+warmupRound%13));
+            }
             if (!PhotoReferencePreview && animationController != null &&
-                animationController.IsFinishSceneLocked && animalId == displayController.WinnerId)
+                animationController.IsFinishSceneLocked &&
+                (animalId == displayController.WinnerId || animalId == displayController.PartnerId))
             {
                 // Carry the winner through the line while the original shutter
                 // closes; the crossing event itself still uses the physical nose.
@@ -400,6 +479,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
                     ? (animalId == 4 ? 164f : RaceCourseLayout.GetFinishPackScreenX(animalId))
                     : RaceCourseLayout.StartScreenX + RaceCourseLayout.GetStartOffset(animalId);
             }
+            racerCenterX += GetRacerVisualOffsetX(animalId);
             Vector2 racerSize = GetRacerBoundsSize(animalId);
             DrawAnimal(
                 animalId,
@@ -415,17 +495,109 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
         DrawRecoveredTopBar();
         DrawRecoveredBettingSlots();
+        DrawJackpotPayout();
+    }
+
+    public static bool IsCollectionPage(DisplayPage page)
+    {
+        return page==DisplayPage.WinReady || page==DisplayPage.WinCollecting;
+    }
+
+    public static bool ShouldShowRecoveryWinner(DisplayPage page, bool recovered, int remaining)
+    {
+        return recovered && remaining > 0 && (page == DisplayPage.Result || IsCollectionPage(page));
+    }
+
+    private bool IsWinnerPortraitActive(int animalId)
+    {
+        DisplayPage page=displayController.CurrentPage;
+        bool result=page==DisplayPage.Result || IsCollectionPage(page) ||
+            (page==DisplayPage.Race && animationController!=null && animationController.IsFinishSceneLocked);
+        return result && (animalId==displayController.WinnerId || animalId==displayController.PartnerId);
+    }
+
+    public static Rect WinnerCardBounds(bool paired,int index)
+    {
+        return paired ? new Rect(85f+index*245f,152.109375f,225f,175.78125f) : new Rect(180f,130.625f,280f,218.75f);
+    }
+
+    public static Rect BettingCountdownBounds(int digits)
+    {
+        float width=64f*Mathf.Max(1,digits);
+        return new Rect(320f-width*.5f,192f,width,96f);
+    }
+
+    private void DrawBettingCountdown()
+    {
+        var network=displayController.Network;
+        if(network.Paused || (settingsDisplay!=null && settingsDisplay.ShouldRender)) return;
+        DisplayPage page=displayController.CurrentPage;
+        if(displayController.BetRequiredVisible && originalBetPrompt!=null &&
+           (page==DisplayPage.Betting || page==DisplayPage.Idle) &&
+           (!network.Mode || (network.Phase==1 && network.ScheduledAt>Time.unscaledTime))) {
+            GUI.DrawTexture(new Rect(224f,216f,192f,48f),Resources.Load<Texture2D>("IsolatedPrompts/button2"));
+            return;
+        }
+        if(network.WarmingUp && (!network.Connected || Time.unscaledTime-network.WarmupSince>8f)) {
+            GUI.Box(new Rect(184,96,272,30),"联机同步延迟，正在等待本局数据");
+            return;
+        }
+        if(!network.Mode || !network.Connected ||
+           (page!=DisplayPage.Betting && page!=DisplayPage.Idle && page!=DisplayPage.Race)) return;
+        float left=network.ScheduledAt-Time.unscaledTime;
+        if(network.Phase!=1 || left<=0f) return;
+        DrawCenteredDigits(FormatBettingCountdown(left));
+    }
+
+    public static string FormatBettingCountdown(float seconds) { return Mathf.Max(0,Mathf.CeilToInt(seconds)).ToString("D2"); }
+    private Texture2D linkedCountdownDigits;
+    public static Rect CountdownDigitUv(int digit,int textureWidth)
+    {
+        // Original atlas: ten 50px cells followed by four unused pixels.
+        return new Rect(digit*50f/textureWidth,0f,50f/textureWidth,1f);
+    }
+    private void DrawCenteredDigits(string text)
+    {
+        Rect bounds=BettingCountdownBounds(text.Length);
+        if(linkedCountdownDigits==null) linkedCountdownDigits=Resources.Load<Texture2D>("JackpotOriginal/countdown");
+        Texture2D digits=linkedCountdownDigits!=null?linkedCountdownDigits:originalTopDigits;
+        for(int i=0;i<text.Length;i++) {
+            int digit=text[i]-'0';
+            Rect uv=linkedCountdownDigits!=null?CountdownDigitUv(digit,digits.width):new Rect(digit/10f,0f,.1f,1f);
+            SmoothArtwork.DrawTextureWithTexCoords(new Rect(bounds.x+i*64f,bounds.y,64f,96f),digits,uv,true);
+        }
+    }
+
+    private void DrawWinnerCollectionCards()
+    {
+        int winner=displayController.WinnerId;
+        if(!AnimalCatalog.IsValidId(winner)) return;
+        bool paired=AnimalCatalog.IsValidId(displayController.PartnerId) && displayController.PartnerId!=winner;
+        for(int index=0;index<(paired?2:1);index++)
+        {
+            int id=index==0?winner:displayController.PartnerId;
+            Rect card=WinnerCardBounds(paired,index);
+            if(originalWinnerFrame!=null) SmoothArtwork.DrawTexture(card,originalWinnerFrame,ScaleMode.StretchToFill,true);
+            Rect inner=new Rect(card.x+card.width*.09f,card.y+card.height*.13f,card.width*.82f,card.height*.65f);
+            Texture2D run=GetAnimalTexture(animalRunSheets,id);
+            int frame=GetRunningSpriteFrame(id,6f,4);
+            if(run!=null) DrawAnimalFrame(run,frame,4,inner,false,0f,1f,id,frame,false);
+            string label=GetSlotOddsText(id-1);
+            DrawOddsText(label,new Rect(card.center.x-label.Length*7f,card.y+card.height*.80f,label.Length*14f,24f));
+        }
     }
 
     private void DrawRecoveredScene(int sceneIndex, float cameraLeft)
     {
         Texture2D topStrip = originalSceneTopStrips[sceneIndex];
         Texture2D trackTile = originalSceneTrackTiles[sceneIndex];
+        topStrip.filterMode=FilterMode.Bilinear;
+        trackTile.filterMode=FilterMode.Bilinear;
         float topOffset = Mathf.Repeat(cameraLeft / 640f, 1f);
         float trackOffset = Mathf.Repeat(cameraLeft / 256f, 1f);
-        GUI.DrawTextureWithTexCoords(new Rect(0f, 0f, 640f, 120f), topStrip,
+        SmoothArtwork.DrawTextureWithTexCoords(new Rect(0f, 0f, 640f, 120f), topStrip,
             new Rect(topOffset, 0f, 1f, 1f), true);
-        GUI.DrawTextureWithTexCoords(new Rect(0f, 102f, 640f, 378f), trackTile,
+        SmoothArtwork.DrawTextureWithTexCoords(new Rect(0f, 102f, 640f, 378f), trackTile,
             new Rect(trackOffset, 0f, 2.5f, 1f), true);
     }
 
@@ -435,7 +607,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
     {
         int displayedWin = winCollectPresenter != null && winCollectPresenter.IsVisible
             ? winCollectPresenter.DisplayedWinPoints
-            : displayController.WinPoints;
+            : displayController.VisualResultWin;
         int displayedCredit = winCollectPresenter != null && winCollectPresenter.IsVisible
             ? winCollectPresenter.DisplayedCredit
             : displayController.Balance;
@@ -445,22 +617,24 @@ public sealed class AnimalRaceUI : MonoBehaviour
             displayedCredit = PhotoReferenceFinish ? 570 : 690;
         }
 
-        GUI.DrawTexture(new Rect(4f, 5f, 72f, 24f), originalWinLabel, ScaleMode.StretchToFill, true);
+        SmoothArtwork.DrawTexture(new Rect(4f, 5f, 72f, 24f), originalWinLabel, ScaleMode.StretchToFill, true);
         DrawTopDigits(FormatScore(displayedWin), GetTopValueBounds(0));
-        GUI.DrawTexture(new Rect(173f, 5f, 124f, 24f), originalBonusLabel, ScaleMode.StretchToFill, true);
-        DrawTopDigits(PhotoReferencePreview ? (PhotoReferenceFinish ? "012000" : "011740") : displayController.BonusPoints.ToString("D6"), GetTopValueBounds(1));
-        GUI.DrawTexture(new Rect(399f, 5f, 124f, 24f), originalCreditLabel, ScaleMode.StretchToFill, true);
+        SmoothArtwork.DrawTexture(new Rect(173f, 5f, 124f, 24f), originalBonusLabel, ScaleMode.StretchToFill, true);
+        DrawTopDigits(PhotoReferencePreview ? (PhotoReferenceFinish ? "012000" : "011740") : displayController.VisualBonusDigits, GetTopValueBounds(1));
+        SmoothArtwork.DrawTexture(new Rect(405f, 5f, 124f, 24f), originalCreditLabel, ScaleMode.StretchToFill, true);
         DrawTopDigits(FormatScore(displayedCredit), GetTopValueBounds(2));
 
         if (originalSmallPlaque != null && !PhotoReferenceFinish &&
             (displayController.CurrentPage == DisplayPage.Betting || displayController.CurrentPage == DisplayPage.Idle))
         {
-            GUI.DrawTextureWithTexCoords(new Rect(4f, 41f, 68f, 24f), originalSmallPlaque,
+            SmoothArtwork.DrawTextureWithTexCoords(new Rect(4f, 41f, 68f, 24f), originalSmallPlaque,
                 new Rect(0f, 0f, 0.5f, 1f), true);
             if (originalPlaqueDigits != null)
             {
-                GUI.DrawTextureWithTexCoords(new Rect(22f, 44f, 16f, 18f), originalPlaqueDigits, new Rect(.1f,0,.1f,1),true);
-                GUI.DrawTextureWithTexCoords(new Rect(43f, 44f, 16f, 18f), originalPlaqueDigits, new Rect(0,0,.1f,1),true);
+                string step=displayController.BetStepPoints.ToString();
+                Rect digits=GetBetStepDigitsBounds(step);
+                for(int i=0;i<step.Length;i++)
+                    SmoothArtwork.DrawTextureWithTexCoords(new Rect(digits.x+i*16f,digits.y,16f,digits.height),originalPlaqueDigits,new Rect((step[i]-'0')*.1f,0,.1f,1),true);
             }
         }
     }
@@ -474,7 +648,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
     {
         if (metric == 0) return new Rect(60f, 0f, 112f, 32f);
         if (metric == 1) return new Rect(271f, 0f, 126f, 32f);
-        return new Rect(502f, 0f, 130f, 32f);
+        return new Rect(508f, 0f, 130f, 32f);
     }
 
     public static Rect GetTopDigitBounds(Rect area, int digitCount, int index)
@@ -486,7 +660,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
     private void DrawTopDigits(string value, Rect area)
     {
-        if (scoreFont != null)
+        if (originalTopDigits == null && scoreFont != null)
         {
             if (recoveredScoreStyle == null)
             {
@@ -518,7 +692,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         {
             int digit = value[index] - '0';
             if (digit < 0 || digit > 9) continue;
-            GUI.DrawTextureWithTexCoords(
+            SmoothArtwork.DrawTextureWithTexCoords(
                 GetTopDigitBounds(area, value.Length, index),
                 originalTopDigits,
                 new Rect(digit / 10f, 0f, 0.1f, 1f),
@@ -526,43 +700,50 @@ public sealed class AnimalRaceUI : MonoBehaviour
         }
     }
 
+    private int lastHighlight;
+    private float highlightStart;
     private void DrawRecoveredBettingSlots()
     {
-        int[] bets = displayController.Bets;
-        int[] odds = displayController.Odds;
+        int highlight = displayController.CurrentPage == DisplayPage.Betting ? displayController.HighlightId : 0;
+        if (lastHighlight != highlight) {
+            lastHighlight = highlight;
+            highlightStart = VisualTime;
+        }
+        float selectionTime = 0.25f + Mathf.Max(0f, VisualTime - highlightStart);
+        int[] bets = frameBets;
+        int[] odds = frameOdds;
         const float slotWidth = 640f / 6f;
         for (int index = 0; index < AnimalCatalog.Count; index++)
         {
             int animalId = index + 1;
             float x = index * slotWidth;
-            bool selected = animalId == displayController.SelectedId &&
-                            displayController.CurrentPage == DisplayPage.Betting;
+            bool selected = animalId == highlight;
+            bool winning = IsWinnerPortraitActive(animalId);
             if (PhotoReferencePreview) selected = false;
-            Rect frame=GetRecoveredAvatarFrameBounds(index,selected,Time.unscaledTime);
-            // Preserve the recovered ROM artwork exactly. The two source rows
-            // already contain every white bulb, their intended colours and the
-            // half-step positional offset that produces the rotation effect.
-            // Point-filtered, uncompressed import keeps the 2x PC presentation
-            // sharp without repainting or changing any source pixel.
-            GUI.DrawTextureWithTexCoords(frame, originalAvatarFrameStrip,
-                GetRecoveredAvatarFrameUv(index,selected,Time.unscaledTime), true);
-            if(clippedBottomPortraits[index]==null)
-            {
-                Rect head=GetBottomPortraitBounds(index);
-                Rect uv=originalPortraitStrip.width>1000?GetHighResolutionPortraitUv(animalId):GetRecoveredPortraitUv(animalId);
-                clippedBottomPortraits[index]=ArcadeAvatarArtwork.CreateMaskedPortrait(originalPortraitStrip,uv,
-                    new Rect((head.x-frame.x)/frame.width,(head.y-frame.y)/frame.height,
-                        head.width/frame.width,head.height/frame.height),false);
-            }
-            GUI.DrawTexture(frame,clippedBottomPortraits[index]);
-            int shownOdds = PhotoReferencePreview ? new[] { 24,15,10,6,3,3 }[index] : odds[index];
-            DrawOddsText(index == 0 ? "24~40" : "X" + shownOdds, GetRecoveredOddsBounds(index, shownOdds));
+            bool frameFlashing=!PhotoReferencePreview && (selected || winning);
+            float flashTime = selected && !winning ? selectionTime : VisualTime;
+            Rect frame=GetRecoveredAvatarFrameBounds(index,frameFlashing,flashTime);
+            Rect scoreBox=GetBetScoreBoxBounds(index);
+            // Preserve both original palettes; only the lower-row bulbs are normalized.
+            GUI.BeginClip(GetAvatarFrameClipBounds(frame,scoreBox));
+            SmoothArtwork.DrawTextureWithTexCoords(new Rect(0,0,frame.width,frame.height), GetFixedAvatarFrameStrip(),
+                GetRecoveredAvatarFrameUv(index,frameFlashing,flashTime), true);
+            GUI.EndClip();
+            if(bottomRomPortraitStrip==null)
+                bottomRomPortraitStrip=Resources.Load<Texture2D>("AvatarFrames/bottom_portraits_hd");
+            Rect head=GetBottomPortraitBounds(index);
+            if(winning) head=WinnerPortraitBob(head,VisualTime);
+            if(bottomRomPortraitStrip!=null)
+                SmoothArtwork.DrawTextureWithTexCoords(head,bottomRomPortraitStrip,GetBottomPortraitUv(index),true);
+            else DrawRecoveredPortrait(animalId,head);
+            string oddsText=GetSlotOddsText(index);
 
             // The score box is deliberately drawn after the portrait so any
             // lowered neck or mane is cleanly hidden behind its upper edge.
-            GUI.DrawTextureWithTexCoords(new Rect(x + 7f, 448f, slotWidth - 11f, 30f),
-                originalBetBoxStrip, GetRecoveredBetBoxUv(selected), true);
-            DrawBetDigits((PhotoReferencePreview ? (PhotoReferenceFinish ? 20 : 0) : bets[index]).ToString(), x + slotWidth * 0.5f + 1f, 448f);
+            SmoothArtwork.DrawTextureWithTexCoords(scoreBox,
+                originalBetBoxStrip, BetBoxPaletteUv(IsJackpotOpeningActive?JackpotBetBoxPalette(VisualTime):BetBoxPalette(selected,winning,flashTime)), true);
+            DrawOddsText(oddsText,GetRecoveredOddsBounds(index,oddsText));
+            DrawBetDigits((PhotoReferencePreview ? (PhotoReferenceFinish ? 20 : 0) : bets[index]).ToString(), scoreBox);
         }
     }
 
@@ -571,18 +752,18 @@ public sealed class AnimalRaceUI : MonoBehaviour
         Rect uv = originalPortraitStrip.width > 1000
             ? GetHighResolutionPortraitUv(animalId)
             : GetRecoveredPortraitUv(animalId);
-        GUI.DrawTextureWithTexCoords(rect, originalPortraitStrip,
+        SmoothArtwork.DrawTextureWithTexCoords(rect, originalPortraitStrip,
             uv, true);
     }
 
     public static Rect GetBottomPortraitBounds(int index)
     {
-        const float slotWidth = 640f / 6f;
-        int safeIndex = Mathf.Clamp(index, 0, AnimalCatalog.Count - 1);
-        float[] inset = { 17f, 8f, 12f, 9f, 13f, 10f };
-        float[] offset = { -2f, 0f, -5f, 2f, -10f, 0f };
-        return new Rect(safeIndex * slotWidth + inset[safeIndex] + offset[safeIndex], BottomPortraitY[safeIndex],
-            slotWidth - inset[safeIndex] * 2f, BottomPortraitHeight[safeIndex]);
+        return BottomPortraitBounds[Mathf.Clamp(index,0,AnimalCatalog.Count-1)];
+    }
+
+    public static Rect GetBottomPortraitUv(int index)
+    {
+        return new Rect(Mathf.Clamp(index,0,AnimalCatalog.Count-1)/6f,0f,1f/6f,1f);
     }
 
     public static Rect GetHighResolutionPortraitUv(int animalId)
@@ -597,18 +778,24 @@ public sealed class AnimalRaceUI : MonoBehaviour
             RecoveredPortraitUv.Length - 1)];
     }
 
+    private Texture2D fixedAvatarFrameStrip;
+
+    private Texture2D GetFixedAvatarFrameStrip()
+    {
+        if (fixedAvatarFrameStrip == null)
+            fixedAvatarFrameStrip = Resources.Load<Texture2D>("AvatarFrames/fixed_avatar_frames");
+        return fixedAvatarFrameStrip != null ? fixedAvatarFrameStrip : originalAvatarFrameStrip;
+    }
+
     public static Rect GetRecoveredAvatarFrameUv(int index, bool selected, float time)
     {
         int safeIndex = Mathf.Clamp(index, 0, AnimalCatalog.Count - 1);
         bool useWhiteRow = IsRecoveredAvatarWhiteFrame(selected, time);
         float x = RecoveredAvatarFrameStartX[safeIndex] / 640f;
         float width = RecoveredAvatarFrameWidth[safeIndex] / 640f;
-        // Both circles are 97 scanlines tall. The colored circle spans source
-        // rows 6..102, crossing the nominal row boundary; rows 100..102 are
-        // its lower tip, not part of the white frame. The white circle starts
-        // at row 103. Cropping these exact ranges keeps both frames complete.
-        float y = useWhiteRow ? 97f / 200f : 194f / 200f;
-        float height = -97f / 200f;
+        // Two transparent scanlines prevent bilinear sampling of the other row.
+        float y = useWhiteRow ? 99f / 204f : 198f / 204f;
+        float height = -97f / 204f;
         return new Rect(x, y, width, height);
     }
 
@@ -617,7 +804,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         int safeIndex = Mathf.Clamp(index, 0, AnimalCatalog.Count - 1);
         // The source crops above now have identical painted bounds, so both
         // flash states use the same destination rectangle without bobbing.
-        return new Rect(RecoveredAvatarFrameStartX[safeIndex], 380f,
+        return new Rect(RecoveredAvatarFrameStartX[safeIndex]-3f, 380f,
             RecoveredAvatarFrameWidth[safeIndex], 97f);
     }
 
@@ -629,17 +816,32 @@ public sealed class AnimalRaceUI : MonoBehaviour
     public static Rect GetRecoveredBetBoxUv(bool selected)
     {
         const float textureWidth = 384f;
-        float segmentStart = selected ? 96f : 0f;
+        float segmentStart = selected ? 94f : 0f;
         float segmentWidth = 94f;
-        return new Rect((segmentStart + 1.5f) / textureWidth, 0.5f / 32f,
-            (segmentWidth - 3f) / textureWidth, 31f / 32f);
+        // The ROM packs 94px cells, not 96px. Keep both complete outline pixels.
+        return new Rect(segmentStart / textureWidth, 0f, segmentWidth / textureWidth, 1f);
     }
 
     public static Rect GetRecoveredOddsBounds(int slotIndex, int odds)
     {
+        return GetRecoveredOddsBounds(slotIndex,FormatAnimalOdds(slotIndex,odds,false));
+    }
+    public static Rect GetRecoveredOddsBounds(int slotIndex,string text)
+    {
         const float slotWidth = 640f / 6f;
-        float width = (slotIndex == 0 ? 5 : ("X" + odds).Length) * 14f;
-        return new Rect((slotIndex + 1) * slotWidth - 5f - width, 423f, width, 24f);
+        float width = text.Length * 16f;
+        return new Rect((slotIndex + 1) * slotWidth - 6f - width, 430f, width, 19f);
+    }
+    public static string FormatAnimalOdds(int slotIndex,decimal odds,bool finalLion)
+    {
+        return slotIndex==0 ? (finalLion?odds.ToString("0.##"):"24~40") : "X"+odds.ToString("0.##");
+    }
+    private string GetSlotOddsText(int index)
+    {
+        bool finalLion=!PhotoReferencePreview && displayController.FinalLionOddsVisible;
+        decimal amount=index==0 && finalLion?displayController.LionPayoutOdds:displayController.GetOdds(index);
+        if(PhotoReferencePreview) amount=new[]{24,15,10,6,3,3}[index];
+        return FormatAnimalOdds(index,amount,finalLion);
     }
 
     private void DrawOddsText(string text, Rect bounds)
@@ -651,22 +853,51 @@ public sealed class AnimalRaceUI : MonoBehaviour
                 : (text[index] == '~' ? 11 : text[index] - '0' + 1);
             if (glyph < 0 || glyph > 11) continue;
             float glyphWidth = bounds.width / text.Length;
-            GUI.DrawTextureWithTexCoords(new Rect(bounds.x + index * glyphWidth, bounds.y, glyphWidth, bounds.height),
+            SmoothArtwork.DrawTextureWithTexCoords(new Rect(bounds.x + index * glyphWidth, bounds.y, glyphWidth, bounds.height),
                 originalOddsGlyphs, new Rect(glyph / 12f, 0f, 1f / 12f, 1f), true);
         }
     }
 
-    private void DrawBetDigits(string text, float centerX, float y)
+    public static Rect GetBetStepDigitsBounds(string text)
     {
-        float digitWidth = Mathf.Min(21f, 88f / Mathf.Max(1,text.Length));
-        float startX = centerX - text.Length * digitWidth * 0.5f;
+        // Plaque glyph ink spans source rows 1..19 inside a 24-row cell.
+        return new Rect(38f-text.Length*8f,53f-10f/24f*18f,text.Length*16f,18f);
+    }
+
+    public static Rect GetAvatarFrameClipBounds(Rect frame,Rect scoreBox)
+    {
+        // Continue behind the plaque's transparent upper corners, not its lower edge.
+        return new Rect(frame.x,frame.y,frame.width,Mathf.Clamp(scoreBox.y+8f-frame.y,0f,frame.height));
+    }
+
+    public static Rect GetBetScoreBoxBounds(int index)
+    {
+        const float slotWidth=640f/6f;
+        return new Rect(index*slotWidth+4f,448f,slotWidth-11f,30f);
+    }
+
+    public static Rect GetBetDigitsBounds(string text,Rect box)
+    {
+        if(string.IsNullOrEmpty(text)) return new Rect(box.center,Vector2.zero);
+        float width=Mathf.Min(24f,88f/text.Length);
+        float left=BetDigitInkLeft(text[0]);
+        char last=text[text.Length-1];
+        float right=last=='1'?19f/24f:22f/24f;
+        float inkCenter=(left+text.Length-1+right)*width*.5f;
+        return new Rect(box.center.x-inkCenter,box.center.y-15f,text.Length*width,32f);
+    }
+    public static float BetDigitInkLeft(char digit) { return (digit=='1'?4f:digit=='4' || digit=='7'?1f:2f)/24f; }
+
+    private void DrawBetDigits(string text, Rect box)
+    {
+        Rect bounds=GetBetDigitsBounds(text,box);
+        float digitWidth=bounds.width/Mathf.Max(1,text.Length);
         for (int index = 0; index < text.Length; index++)
         {
             int digit = text[index] - '0';
             if (digit < 0 || digit > 9) continue;
-            GUI.DrawTextureWithTexCoords(new Rect(startX + index * digitWidth, y, digitWidth, 32f),
-                originalBetDigits != null ? originalBetDigits : originalTopDigits,
-                originalBetDigits != null ? new Rect((digit + 1) / 11f,0f,1f/11f,1f) : new Rect(digit / 10f,0f,.1f,1f), true);
+            SmoothArtwork.DrawTextureWithTexCoords(new Rect(bounds.x + index * digitWidth, bounds.y, digitWidth, bounds.height),
+                originalTopDigits,new Rect(digit/10f,0f,.1f,1f),true);
         }
     }
 
@@ -675,7 +906,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         bool shouldShow = displayController.CurrentPage == DisplayPage.Idle ||
                           displayController.CurrentPage == DisplayPage.Betting;
         if (PhotoReferenceFinish) shouldShow = false;
-        float now = Time.unscaledTime;
+        float now = VisualTime;
         float deltaTime = historyPanelLastUpdateAt < 0f
             ? 0f
             : Mathf.Clamp(now - historyPanelLastUpdateAt, 0f, 0.1f);
@@ -695,29 +926,73 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
     private void DrawRecoveredHistoryPanel(float offsetX)
     {
-        DrawColorRect(new Rect(10f + offsetX, 106f, 122f, 270f),
-            new Color(0.10f, 0.20f, 0.30f));
-        DrawColorRect(new Rect(13f + offsetX, 109f, 116f, 264f),
-            new Color(0.95f, 0.97f, 0.98f, 1f));
+        Rect panel=new Rect(10f+offsetX,106f,122f,270f);
+        Texture2D artwork=SmoothArtwork.Resolve(originalHistoryPanel) as Texture2D;
         if (originalHistoryPanel != null)
-            GUI.DrawTexture(new Rect(10f + offsetX,106f,122f,270f),originalHistoryPanel);
-        int[] history = PhotoReferencePreview ? PhotoHistory : displayController.WinnerHistory;
+            GUI.DrawTexture(panel,artwork!=null?artwork:originalHistoryPanel);
+        else DrawColorRect(panel,new Color(.80f,.81f,.82f));
+        int[] history = PhotoReferencePreview ? PhotoHistory : frameHistory;
         for (int index = 0; index < history.Length; index++)
         {
             int animalId = history[index];
-            if (!AnimalCatalog.IsValidId(animalId))
-            {
-                continue;
-            }
-
+            if (!AnimalCatalog.IsValidId(animalId)) continue;
             Rect icon = GetHistoryIconBounds(index, offsetX);
+            if(historyOccupiedPanel==null && artwork!=null)
+                historyOccupiedPanel=CreateUnnumberedHistoryPanel(artwork) ?? CreateUnnumberedHistoryPanel(originalHistoryPanel);
+            if(historyOccupiedPanel!=null)
+                GUI.DrawTextureWithTexCoords(icon,historyOccupiedPanel,HistoryCellUv(index),true);
+
             if(clippedHistoryPortraits[animalId-1]==null)
             {
-                Rect uv=originalPortraitStrip.width>1000?GetHighResolutionPortraitUv(animalId):GetRecoveredPortraitUv(animalId);
-                clippedHistoryPortraits[animalId-1]=ArcadeAvatarArtwork.CreateHistoryPortrait(originalPortraitStrip,uv);
+                if(bottomRomPortraitStrip==null)
+                    bottomRomPortraitStrip=Resources.Load<Texture2D>("AvatarFrames/bottom_portraits_hd");
+                Texture2D portraitSource=bottomRomPortraitStrip!=null?bottomRomPortraitStrip:originalPortraitStrip;
+                Rect uv=bottomRomPortraitStrip!=null?GetBottomPortraitUv(animalId-1):
+                    (originalPortraitStrip.width>1000?GetHighResolutionPortraitUv(animalId):GetRecoveredPortraitUv(animalId));
+                clippedHistoryPortraits[animalId-1]=ArcadeAvatarArtwork.CreateHistoryPortrait(portraitSource,uv);
             }
-            GUI.DrawTexture(icon,clippedHistoryPortraits[animalId-1]);
+            SmoothArtwork.DrawTexture(GetHistoryPortraitBounds(icon,animalId),clippedHistoryPortraits[animalId-1]);
         }
+    }
+
+    private static Rect HistoryCellUv(int index)
+    {
+        int x=8+index%2*57,y=4+index/2*54;
+        return new Rect(x/120f,(272-y-47)/272f,47f/120f,47f/272f);
+    }
+
+    public static Texture2D CreateUnnumberedHistoryPanel(Texture2D source)
+    {
+        if(source==null || !source.isReadable || source.width%120!=0 ||
+           source.height!=272*(source.width/120)) return null;
+        int scale=source.width/120;
+        float clearRadius=scale==1?18f:19f;
+        Color32[] pixels=source.GetPixels32();
+        for(int cell=0;cell<10;cell++) {
+            int left=8+cell%2*57,top=4+cell/2*54;
+            for(int y=4*scale;y<43*scale;y++) for(int x=4*scale;x<43*scale;x++) {
+                float dx=(x+.5f)/scale-23.5f,dy=(y+.5f)/scale-23.5f;
+                if(dx*dx+dy*dy>clearRadius*clearRadius) continue;
+                int at=(source.height-1-top*scale-y)*source.width+left*scale+x;
+                // The ROM glyphs are lighter than the flat gray disc behind them.
+                if(pixels[at].r>182) pixels[at]=new Color32(182,182,182,255);
+            }
+        }
+        var texture=new Texture2D(source.width,source.height,TextureFormat.RGBA32,false);
+        texture.SetPixels32(pixels);
+        texture.wrapMode=TextureWrapMode.Clamp;
+        texture.filterMode=FilterMode.Bilinear;
+        texture.Apply(false,false);
+        return texture;
+    }
+
+    public static Rect GetHistoryPortraitBounds(Rect icon,int animalId)
+    {
+        float scale=animalId==5?1.04f:animalId==6?0.96f:1f;
+        Vector2 center=icon.center;
+        if(animalId==1 || animalId==2) center.y+=2f;
+        return new Rect(center.x-icon.width*scale*.5f,center.y-icon.height*scale*.5f,
+            icon.width*scale,icon.height*scale);
     }
 
     public static Rect GetHistoryIconBounds(int index)
@@ -728,8 +1003,8 @@ public sealed class AnimalRaceUI : MonoBehaviour
     public static Rect GetHistoryIconBounds(int index, float offsetX)
     {
         int safeIndex = Mathf.Clamp(index, 0, 9);
-        int column = safeIndex / 5;
-        int row = safeIndex % 5;
+        int column = safeIndex % 2;
+        int row = safeIndex / 2;
         // Exact transform of the 120x272 ROM panel into its 122x270 destination.
         const float sx = 122f / 120f;
         const float sy = 270f / 272f;
@@ -754,9 +1029,9 @@ public sealed class AnimalRaceUI : MonoBehaviour
     {
         if (originalFinishRanks != null)
         {
-            int blinkingLane = GetBlinkingTrackNumber(
+            int blinkingLane = !finishMarker && FundedIdleAnimal!=0?FundedIdleAnimal:GetBlinkingTrackNumber(
                 displayController.CurrentPage,
-                PhotoReferencePreview ? 4 : displayController.SelectedId,
+                PhotoReferencePreview ? 4 : 0,
                 displayController.WinnerId,
                 finishMarker,
                 winnerReachedFinish);
@@ -767,17 +1042,17 @@ public sealed class AnimalRaceUI : MonoBehaviour
                                    animationController.IsFinishSceneLocked
                     ? ShouldHighlightFinishTrackNumber(
                         laneId,
-                        displayController.WinnerId,
+                        laneId==displayController.PartnerId?displayController.PartnerId:displayController.WinnerId,
                         animationController.FinishSceneElapsedSeconds,
-                        Time.unscaledTime)
+                        VisualTime)
                     : ShouldHighlightTrackNumber(
-                        laneId, blinkingLane, Time.unscaledTime);
+                        laneId, blinkingLane, VisualTime);
                 DrawRecoveredTrackNumber(markerX, laneId, highlighted);
             }
         }
         if (originalFinishLine != null)
         {
-            GUI.DrawTexture(new Rect(markerX, 103f, 8f, 280f),
+            SmoothArtwork.DrawTexture(new Rect(markerX, 103f, 8f, 280f),
                 originalFinishLine, ScaleMode.StretchToFill, true);
         }
     }
@@ -789,12 +1064,14 @@ public sealed class AnimalRaceUI : MonoBehaviour
             48f, 36f);
     }
 
+    private Texture2D cleanFinishRanks;
     private void DrawRecoveredTrackNumber(
         float markerX, int laneId, bool highlighted)
     {
         Rect target = GetTrackNumberBounds(markerX, laneId);
+        if(cleanFinishRanks==null) cleanFinishRanks=Resources.Load<Texture2D>("AvatarFrames/finish_ranks_clean") ?? originalFinishRanks;
         // ROM glyphs are already rotated anticlockwise; draw the native crop once.
-        GUI.DrawTextureWithTexCoords(target, originalFinishRanks,
+        SmoothArtwork.DrawTextureWithTexCoords(target, cleanFinishRanks,
             GetTrackNumberUv(laneId, highlighted),true);
     }
 
@@ -886,14 +1163,18 @@ public sealed class AnimalRaceUI : MonoBehaviour
         return new Vector2(320f, 205f);
     }
 
+    public static Vector2 FinishShutterHalfExtents(float open01) {
+        float radius=780f*Mathf.Clamp(open01,FinishShutterMinimumOpen,1f);
+        return new Vector2(radius*Mathf.Sqrt(3f)*.5f,radius);
+    }
     private void DrawHexagonalShutter(Vector2 center, float open01)
     {
         const float viewportTop = 0f;
         const float viewportBottom = 380f;
         const float rowStep = 2f;
         const float rowHeight = 2.35f;
-        float halfWidth = 780f * Mathf.Clamp01(open01);
-        float halfHeight = 500f * Mathf.Clamp01(open01);
+        Vector2 aperture=FinishShutterHalfExtents(open01);
+        float halfWidth=aperture.x,halfHeight=aperture.y;
         Color shutterColor = new Color(0.055f, 0.085f, 0.15f, 1f);
 
         if (halfWidth <= 0.001f || halfHeight <= 0.001f)
@@ -969,7 +1250,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
                 : RaceObstacleTimeline.GetInitialBarrelWorldX(animalId, 0U, 0U);
             Rect barrel = RaceObstacleTimeline.GetBarrelWorldBounds(animalId, barrelX);
             barrel.x = WorldToScreenX(barrel.x, cameraLeft);
-            GUI.DrawTexture(barrel, hayWallTexture, ScaleMode.StretchToFill, true);
+            SmoothArtwork.DrawTexture(barrel, hayWallTexture, ScaleMode.StretchToFill, true);
             return;
         }
         if (sceneIndex == 2 && beachBallStackTexture != null)
@@ -980,7 +1261,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
             Rect uv = new Rect(pose.BallFrame * 0.5f, 0f, 0.5f, 1f);
             Rect ball = RaceObstacleTimeline.GetBallWorldBounds(animalId, pose.BallWorldX);
             ball.x = WorldToScreenX(ball.x, cameraLeft);
-            GUI.DrawTextureWithTexCoords(ball, beachBallStackTexture, uv, true);
+            SmoothArtwork.DrawTextureWithTexCoords(ball, beachBallStackTexture, uv, true);
         }
     }
 
@@ -1044,7 +1325,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
             float camera01 = Mathf.InverseLerp(WorldMinX, activeWorldMax - ViewportWidth, cameraLeft);
             float viewportUStart = usableUStart +
                                    camera01 * (usableUWidth - viewportUWidth);
-            GUI.DrawTextureWithTexCoords(
+            SmoothArtwork.DrawTextureWithTexCoords(
                 new Rect(0f, -100f, ViewportWidth, 680f),
                 background,
                 new Rect(viewportUStart, 0.02f, viewportUWidth, 0.94f),
@@ -1089,7 +1370,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         {
             if (finishRankNumbersTexture != null)
             {
-                GUI.DrawTexture(new Rect(finishX - 82f, top + 55f, 112f, 470f),
+                SmoothArtwork.DrawTexture(new Rect(finishX - 82f, top + 55f, 112f, 470f),
                     finishRankNumbersTexture, ScaleMode.StretchToFill, true);
             }
             else
@@ -1107,7 +1388,8 @@ public sealed class AnimalRaceUI : MonoBehaviour
         {
             int animalId = index + 1;
             float animalWorldX = GetActiveWorldX(animalId);
-            float racerCenterX = WorldToScreenX(animalWorldX, cameraLeft);
+            float racerCenterX = WorldToScreenX(animalWorldX, cameraLeft) +
+                GetRacerVisualOffsetX(animalId);
             Vector2 racerSize = GetRacerBoundsSize(animalId);
             float width = racerSize.x;
             float height = racerSize.y;
@@ -1123,6 +1405,8 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
     public int GetActiveSceneIndex()
     {
+        if(displayController!=null && displayController.Network.Mode && displayController.Network.Round>0U)
+            return (int)((displayController.Network.Round-1U)%3U);
         if (animationController != null && animationController.HasObstacleCourse &&
             (animationController.IsRunning || animationController.IsFinishSceneLocked))
             return animationController.ActiveCourseScene;
@@ -1193,7 +1477,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
     {
         Color previous = GUI.color;
         GUI.color = new Color(1f, 1f, 1f, 0.94f);
-        GUI.DrawTexture(rect, leftIconPanelTexture, ScaleMode.StretchToFill, true);
+        SmoothArtwork.DrawTexture(rect, leftIconPanelTexture, ScaleMode.StretchToFill, true);
         GUI.color = previous;
 
         int[] history = { 4, 5, 4, 2, 5, 5, 2, 6, 5, 6 };
@@ -1219,7 +1503,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         {
             Rect pond = RaceObstacleTimeline.PondWorldBounds;
             pond.x = WorldToScreenX(pond.x, cameraLeft);
-            GUI.DrawTexture(pond, lilyPadPoolTexture, ScaleMode.StretchToFill, true);
+            SmoothArtwork.DrawTexture(pond, lilyPadPoolTexture, ScaleMode.StretchToFill, true);
             return;
         }
         for (int animalId = 1; animalId <= AnimalCatalog.Count; animalId++)
@@ -1230,7 +1514,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
     {
         if (texture != null)
         {
-            GUI.DrawTextureWithTexCoords(rect, texture, uv, true);
+            SmoothArtwork.DrawTextureWithTexCoords(rect, texture, uv, true);
         }
     }
 
@@ -1273,7 +1557,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
             case 2: return new Vector2(220f, 124f);
             case 3: return new Vector2(190f, 138f);
             case 4: return new Vector2(220f, 159f);
-            case 5: return new Vector2(220f, 217f);
+            case 5: return new Vector2(220f, 204f);
             default: return new Vector2(235f, 158f);
         }
     }
@@ -1281,6 +1565,12 @@ public sealed class AnimalRaceUI : MonoBehaviour
     public static float GetRacerHorizontalScale(int animalId)
     {
         return 1f;
+    }
+
+    public static float GetRacerVisualOffsetX(int animalId)
+    {
+        // Zebra sits slightly behind the giraffe silhouette without changing race physics.
+        return animalId == 4 ? 10f : 0f;
     }
 
     public static float GetRacerBottomPadding(int animalId)
@@ -1376,17 +1666,36 @@ public sealed class AnimalRaceUI : MonoBehaviour
             float x = Mathf.Repeat(index * 360f + worldOffset * 0.72f, 1900f) - 220f;
             Color old = GUI.color;
             GUI.color = new Color(0.13f, 0.45f, 0.48f, 0.26f);
-            GUI.DrawTexture(new Rect(x, top + 12f, 70f, 34f), circleTexture);
+            SmoothArtwork.DrawTexture(new Rect(x, top + 12f, 70f, 34f), circleTexture);
             GUI.color = old;
         }
     }
 
     private int GetRunningSpriteFrame(int animalId, float frameRate, int frameCount)
     {
-        float frameClock = Time.unscaledTime * frameRate;
+        if(PhotoReferencePreview && PhotoReferenceFinish) return GetFrozenFinishFrame(animalId);
+        float frameClock=VisualTime*StationaryFramesPerSecond;
+        if(animationController!=null && animationController.IsFinishSceneLocked) {
+            int arrival=GetArrivalFrame(animalId);
+            bool winner=displayController!=null && (animalId==displayController.WinnerId || animalId==displayController.PartnerId);
+            return FinishStepFrame(arrival,animationController.FinishSceneElapsedSeconds,winner);
+        }
         if (animationController != null && animationController.IsRunning && animationController.Presentation != null)
-            frameClock = animationController.GetObstaclePose(animalId).RunDistance * frameRate / 250f;
-        return Mathf.FloorToInt(frameClock + animalId * 0.63f) % frameCount;
+            frameClock = animationController.GetObstaclePose(animalId).RunDistance * frameRate / 210f;
+        return frameCount==AnimalRunFrames.Count
+            ? AnimalRunFrames.Sample(frameClock + animalId * 0.63f)
+            : Mathf.FloorToInt(frameClock + animalId * 0.63f) % frameCount;
+    }
+    private int GetArrivalFrame(int animalId)
+    {
+        if(animationController==null || animationController.Presentation==null) return GetFrozenFinishFrame(animalId);
+        float speed=RunFramesPerSecond[Mathf.Clamp(animalId-1,0,5)];
+        return AnimalRunFrames.Sample(animationController.GetObstaclePose(animalId).RunDistance*speed/210f+animalId*.63f);
+    }
+    public static int FinishStepFrame(int arrival,float elapsed,bool winner)
+    {
+        if(!winner || elapsed<FinishShutterEndSeconds) return arrival;
+        return AnimalRunFrames.Sample(arrival+(elapsed-FinishShutterEndSeconds)*StationaryFramesPerSecond);
     }
 
     private void DrawAnimal(int animalId, Rect rect, float worldX, int sceneIndex)
@@ -1406,10 +1715,15 @@ public sealed class AnimalRaceUI : MonoBehaviour
             finishSceneLocked = PhotoReferenceFinish;
             winnerId = 4;
         }
-        bool freezeRunFrame = IsFinishScenePage(page) && finishSceneLocked &&
-                              animalId != winnerId;
+        bool finishScene=IsFinishScenePage(page) && finishSceneLocked;
+        bool winning=animalId==winnerId || animalId==displayController.PartnerId;
+        float finishElapsed=animationController!=null?animationController.FinishSceneElapsedSeconds:0f;
+        bool freezeRunFrame=finishScene && (!winning || finishElapsed<FinishShutterEndSeconds);
         bool shouldRun = ShouldAnimateAnimal(
             page, selectedId, animalId, finishSceneLocked, winnerId);
+        if(!PhotoReferencePreview && FundedIdleAnimal==animalId) shouldRun=true;
+        if(warmupActive) shouldRun=true;
+        if(finishScene) shouldRun=winning && finishElapsed>=FinishShutterEndSeconds;
         if (animationController != null && animationController.HasObstacleCourse && !finishSceneLocked)
         {
             RaceObstaclePose pose = animationController.GetObstaclePose(animalId);
@@ -1424,7 +1738,10 @@ public sealed class AnimalRaceUI : MonoBehaviour
                     pose.Foot.y - (cellHeight - RecoveredFramePadding) * scale,
                     cellWidth * scale, cellHeight * scale);
                 int frame = pose.SourceFrame - 5;
-                GUI.DrawTextureWithTexCoords(target, actions,
+                if(ShouldShowAnimalShadow(pose.Phase,0,pose.JumpProgress))
+                    DrawStableRunShadow(target,animalId);
+                Texture2D clean=GetAnimalTexture(groundedActionArtwork,animalId)??actions;
+                SmoothArtwork.DrawTextureWithTexCoords(target, clean,
                     new Rect((frame % 2) * 0.5f, (2 - frame / 2) / 3f, 0.5f, 1f / 3f), true);
                 return;
             }
@@ -1433,14 +1750,13 @@ public sealed class AnimalRaceUI : MonoBehaviour
         {
             float frameRate = GetAnimalAnimationFrameRate(
                 page, selectedId, animalId, finishSceneLocked, winnerId);
-            int runFrame = freezeRunFrame
-                ? GetFrozenFinishFrame(animalId)
-                : GetRunningSpriteFrame(animalId, frameRate, 4);
+            if(warmupActive) frameRate=RunFramesPerSecond[animalId-1];
+            int runFrame=GetRunningSpriteFrame(animalId,frameRate,4);
             Texture2D frameTexture = GetFlatAnimalFrame(animalRunFrames, animalId, runFrame, 4);
             if (frameTexture != null)
             {
                 DrawAnimalFrame(frameTexture, 0, 1, rect, true,
-                    GetRacerBottomPadding(animalId), GetRacerHorizontalScale(animalId));
+                    GetRacerBottomPadding(animalId), GetRacerHorizontalScale(animalId),animalId,runFrame);
                 return;
             }
         }
@@ -1453,20 +1769,14 @@ public sealed class AnimalRaceUI : MonoBehaviour
                 ? runSheet
                 : (idleSheet != null ? idleSheet : runSheet);
             int frameCount = texture == runSheet ? 4 : 1;
-            // Idle and running ROM cells have different transparent extents.
-            // Calibrate their painted silhouettes, not the outer padded cells.
-            if (texture == idleSheet)
-            {
-                if (animalId == 1) rect.height = 126f;
-                if (animalId == 5) rect.height = 203f;
-            }
+            // The running cell supplies the shared pixel scale for both poses.
             int frame = freezeRunFrame
-                ? GetFrozenFinishFrame(animalId) % frameCount
+                ? GetRunningSpriteFrame(animalId,StationaryFramesPerSecond,frameCount)%frameCount
                 : (shouldRun
                     ? GetRunningSpriteFrame(animalId,
                         GetAnimalAnimationFrameRate(
                             page, selectedId, animalId, finishSceneLocked, winnerId), frameCount)
-                    : Mathf.FloorToInt(Time.unscaledTime * 1.8f + animalId) % frameCount);
+                    : Mathf.FloorToInt(VisualTime * 1.8f + animalId) % frameCount);
 
             if (HasRecoveredOriginalArtwork())
                 DrawRecoveredRacerFrame(texture, frame, frameCount, rect, animalId);
@@ -1479,9 +1789,9 @@ public sealed class AnimalRaceUI : MonoBehaviour
         if (animalRunSheet != null)
         {
             int frame = shouldRun
-                ? Mathf.FloorToInt(Time.unscaledTime *
+                ? AnimalRunFrames.Sample(VisualTime *
                     GetAnimalAnimationFrameRate(
-                        page, selectedId, animalId, finishSceneLocked, winnerId) + animalId) % 4
+                        page, selectedId, animalId, finishSceneLocked, winnerId) + animalId)
                 : 0;
             DrawAnimalSprite(animalId, frame, rect);
             return;
@@ -1491,14 +1801,14 @@ public sealed class AnimalRaceUI : MonoBehaviour
         Color oldColor = GUI.color;
 
         GUI.color = new Color(0f, 0f, 0f, 0.20f);
-        GUI.DrawTexture(new Rect(rect.x + 8f, rect.y + 39f, 66f, 12f), circleTexture);
+        SmoothArtwork.DrawTexture(new Rect(rect.x + 8f, rect.y + 39f, 66f, 12f), circleTexture);
 
         GUI.color = animalColor;
-        GUI.DrawTexture(new Rect(rect.x + 15f, rect.y + 15f, 58f, 32f), circleTexture);
-        GUI.DrawTexture(new Rect(rect.x + 1f, rect.y + 8f, 27f, 27f), circleTexture);
+        SmoothArtwork.DrawTexture(new Rect(rect.x + 15f, rect.y + 15f, 58f, 32f), circleTexture);
+        SmoothArtwork.DrawTexture(new Rect(rect.x + 1f, rect.y + 8f, 27f, 27f), circleTexture);
 
         GUI.color = new Color(0.07f, 0.09f, 0.10f);
-        GUI.DrawTexture(new Rect(rect.x + 8f, rect.y + 16f, 5f, 5f), circleTexture);
+        SmoothArtwork.DrawTexture(new Rect(rect.x + 8f, rect.y + 16f, 5f, 5f), circleTexture);
         GUI.color = oldColor;
 
         GUI.Label(new Rect(rect.x + 23f, rect.y + 13f, 45f, 30f), animalId.ToString(), animalLabelStyle);
@@ -1522,12 +1832,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         int winnerId)
     {
         int safeIndex = Mathf.Clamp(animalId - 1, 0, RunFramesPerSecond.Length - 1);
-        float frameRate = RunFramesPerSecond[safeIndex];
-        if (page == DisplayPage.Betting && selectedId == animalId)
-            frameRate *= SelectedRunSpeedScale;
-        else if (finishSceneLocked && animalId == winnerId && IsFinishScenePage(page))
-            frameRate *= WinnerRunSpeedScale;
-        return frameRate;
+        return page==DisplayPage.Race && !finishSceneLocked?RunFramesPerSecond[safeIndex]:StationaryFramesPerSecond;
     }
 
     public static bool ShouldAnimateAnimal(
@@ -1538,9 +1843,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         int winnerId)
     {
         return (page == DisplayPage.Race && !finishSceneLocked) ||
-               (IsFinishScenePage(page) && finishSceneLocked &&
-                animalId == winnerId) ||
-               (page == DisplayPage.Betting && selectedId == animalId);
+               (IsFinishScenePage(page) && finishSceneLocked && animalId == winnerId);
     }
 
     public static bool IsFinishScenePage(DisplayPage page)
@@ -1602,28 +1905,56 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
     public static Rect GetRacerGroundShadowBounds(Rect bounds, int animalId)
     {
-        float width = bounds.width * 0.56f;
-        return new Rect(bounds.center.x - width * 0.5f,
-            GetLaneLowerEdgeY(animalId) - 10f, width, 10f);
+        return new Rect(bounds.center.x-55f,GetLaneLowerEdgeY(animalId)-8f,110f,8f);
+    }
+    public static Rect WinnerPortraitBob(Rect head,float time)
+    {
+        head.y+=.65f*Mathf.Sin(time*Mathf.PI*4f);
+        return head;
+    }
+    public static bool ShouldShowAnimalShadow(RaceObstaclePhase phase,int frame,float jumpProgress)
+    {
+        if(phase==RaceObstaclePhase.Jumping || phase==RaceObstaclePhase.LeafRest || phase==RaceObstaclePhase.BallRide) return false;
+        return phase!=RaceObstaclePhase.Running || frame!=3;
+    }
+    private Texture2D GroundedRunArtwork(Texture2D source,int animalId)
+    {
+        if(animalId>=1 && animalId<=6 && source==GetAnimalTexture(animalRunSheets,animalId))
+            return GetAnimalTexture(groundedRunArtwork,animalId)??source;
+        return source;
+    }
+    private void DrawStableRunShadow(Rect bounds,int animalId)
+    {
+        Rect shadow=GetRacerGroundShadowBounds(bounds,animalId);
+        Color previous=GUI.color;
+        GUI.color=new Color32(116,110,96,255);
+        SmoothArtwork.DrawTexture(shadow,animalShadowTexture); GUI.color=previous;
+    }
+
+    public static Rect GetIdleBoundsAtRunScale(Rect bounds,float idleWidth,float idleHeight,
+        float runWidth,float runHeight,float ground)
+    {
+        float scale=Mathf.Min(bounds.width/runWidth,bounds.height/runHeight);
+        return new Rect(bounds.center.x-idleWidth*scale*.5f,
+            ground-(idleHeight-RecoveredFramePadding)*scale,idleWidth*scale,idleHeight*scale);
     }
 
     private void DrawRecoveredRacerFrame(Texture2D texture, int frame, int frameCount, Rect bounds,
         int animalId)
     {
         float ground = GetLaneLowerEdgeY(animalId);
-        bool airbornePose = frameCount == 4 && frame == 3;
-        // Most recovered frames already contain their original shadow. Only the
-        // airborne running frame needs one; its feet stay above that shadow.
-        if (airbornePose)
-        {
-            Color previous = GUI.color;
-            GUI.color = new Color(0f, 0f, 0f, 0.18f);
-            GUI.DrawTexture(GetRacerGroundShadowBounds(bounds, animalId), circleTexture);
-            GUI.color = previous;
-        }
         Rect target = GetGroundedRacerBounds(bounds, texture.width / (float)frameCount,
-            texture.height, ground - (airbornePose ? 7f : 0f));
-        GUI.DrawTextureWithTexCoords(target, texture,
+            texture.height, ground);
+        Texture2D runReference=GetAnimalTexture(animalRunSheets,animalId);
+        if(frameCount==1 && runReference!=null && texture==GetAnimalTexture(animalIdleSheets,animalId))
+            target=GetIdleBoundsAtRunScale(bounds,texture.width,texture.height,
+                runReference.width/4f,runReference.height,ground);
+        if(frameCount==4) target.y+=RunBodyAlignment.Offset(runBodyTopUv,animalId,frame)*target.height;
+        if(frameCount==4 && animalId==5) target.y+=giraffeRunHeightOffset*target.height+GiraffeRunLowering;
+        target=AlignWinnerNose(target,animalId,frame,false);
+        if(frameCount!=4 || ShouldShowAnimalShadow(RaceObstaclePhase.Running,frame,-1f)) DrawStableRunShadow(target,animalId);
+        Texture2D artwork=frameCount==4?GroundedRunArtwork(texture,animalId):GetAnimalTexture(groundedIdleArtwork,animalId)??texture;
+        SmoothArtwork.DrawTextureWithTexCoords(target,artwork,
             new Rect(frame / (float)frameCount, 0f, 1f / frameCount, 1f), true);
     }
 
@@ -1634,7 +1965,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         Rect rect,
         bool shadow,
         float bottomPadding01 = 0f,
-        float horizontalScale = 1f)
+        float horizontalScale = 1f, int animalId=0, int poseFrame=0, bool alignFinishNose=true)
     {
         if (texture == null || frameCount <= 0)
         {
@@ -1646,7 +1977,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
             Color previous = GUI.color;
             GUI.color = new Color(0f, 0f, 0f, 0.18f);
             float shadowWidth = rect.width * 0.56f;
-            GUI.DrawTexture(new Rect(
+            SmoothArtwork.DrawTexture(new Rect(
                 rect.center.x - shadowWidth * 0.5f,
                 rect.y + rect.height - 11f,
                 shadowWidth,
@@ -1658,9 +1989,25 @@ public sealed class AnimalRaceUI : MonoBehaviour
         frameAspect *= Mathf.Max(0.1f, horizontalScale);
         Rect fitted = FitRect(rect, frameAspect);
         fitted.y += fitted.height * Mathf.Clamp01(bottomPadding01);
+        if(animalId>0) fitted.y+=RunBodyAlignment.Offset(runBodyTopUv,animalId,
+            frameCount==4?frame:poseFrame)*fitted.height;
+        if(animalId>0 && alignFinishNose) fitted=AlignWinnerNose(fitted,animalId,poseFrame,true);
         var uv = new Rect(Mathf.Clamp(frame, 0, frameCount - 1) / (float)frameCount, 0f,
             1f / frameCount, 1f);
-        GUI.DrawTextureWithTexCoords(fitted, texture, uv, true);
+        SmoothArtwork.DrawTextureWithTexCoords(fitted, texture, uv, true);
+    }
+
+    private Rect AlignWinnerNose(Rect target,int animalId,int frame,bool flat)
+    {
+        if(animationController==null || !animationController.IsFinishSceneLocked ||
+           (animalId!=displayController.WinnerId && animalId!=displayController.PartnerId)) return target;
+        float[] offsets=flat?finishFlatLeadingUv:finishSheetLeadingUv;
+        // Anchor the body using the contact pose. Re-anchoring every extended leg
+        // shifts the whole animal sideways while it runs in place at the finish.
+        int index=(animalId-1)*4;
+        if(offsets!=null && index<offsets.Length && offsets[index]>=0f)
+            target.x=WorldToScreenX(FinishWorldX,ActiveCameraLeft)-offsets[index]*target.width;
+        return target;
     }
 
     private static Rect FitRect(Rect bounds, float aspect)
@@ -1694,9 +2041,9 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
         Color old = GUI.color;
         GUI.color = new Color(0f, 0f, 0f, 0.18f);
-        GUI.DrawTexture(new Rect(rect.x + 11f, rect.y + rect.height - 12f, rect.width - 18f, 11f), circleTexture);
+        SmoothArtwork.DrawTexture(new Rect(rect.x + 11f, rect.y + rect.height - 12f, rect.width - 18f, 11f), circleTexture);
         GUI.color = old;
-        GUI.DrawTextureWithTexCoords(rect, animalRunSheet, textureCoordinates, true);
+        SmoothArtwork.DrawTextureWithTexCoords(rect, animalRunSheet, textureCoordinates, true);
     }
 
     private void DrawStartLine(float x, float y, float height)
@@ -1723,8 +2070,8 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
     private void DrawBettingSlots()
     {
-        int[] bets = displayController.Bets;
-        int[] odds = displayController.Odds;
+        int[] bets = frameBets;
+        int[] odds = frameOdds;
         const float gap = 10f;
         const float slotWidth = 200f;
 
@@ -1738,7 +2085,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
             if (singleAvatarFrameTexture != null)
             {
                 GUI.color = Color.Lerp(PortraitBorderColors[index], Color.white, 0.18f);
-                GUI.DrawTexture(frameRect, singleAvatarFrameTexture, ScaleMode.StretchToFill, true);
+                SmoothArtwork.DrawTexture(frameRect, singleAvatarFrameTexture, ScaleMode.StretchToFill, true);
             }
             GUI.color = previous;
 
@@ -1758,7 +2105,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
                 DrawColorRect(new Rect(x + 4f, 715f, slotWidth - 8f, 4f), selected);
             }
 
-            DrawOutlinedLabel(new Rect(x + 101f, 624f, 92f, 38f), "×" + odds[index],
+            DrawOutlinedLabel(new Rect(x + 101f, 624f, 92f, 38f), GetSlotOddsText(index),
                 slotOddsStyle, new Color(0.45f, 0.12f, 0.28f), 2f);
             DrawOutlinedLabel(new Rect(x + 12f, 672f, 176f, 45f), bets[index].ToString(),
                 slotBetStyle, new Color(0.20f, 0.10f, 0.02f), 2f);
@@ -1777,7 +2124,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         Rect uv = GetPortraitUv(animalId);
         float aspect = (portrait.width * uv.width) / (portrait.height * uv.height);
         Rect fitted = FitRect(rect, aspect);
-        GUI.DrawTextureWithTexCoords(fitted, portrait, uv, true);
+        SmoothArtwork.DrawTextureWithTexCoords(fitted, portrait, uv, true);
     }
 
     private void DrawBottomSceneExtension(int sceneIndex)
@@ -1819,14 +2166,14 @@ public sealed class AnimalRaceUI : MonoBehaviour
         Color previous = GUI.color;
         if (singleAvatarFrameTexture != null)
         {
-            GUI.DrawTexture(rect, singleAvatarFrameTexture, ScaleMode.StretchToFill, true);
+            SmoothArtwork.DrawTexture(rect, singleAvatarFrameTexture, ScaleMode.StretchToFill, true);
         }
         else
         {
             GUI.color = PortraitBorderColors[index];
-            GUI.DrawTexture(rect, circleTexture);
+            SmoothArtwork.DrawTexture(rect, circleTexture);
             GUI.color = new Color(0.93f, 0.97f, 0.98f);
-            GUI.DrawTexture(new Rect(rect.x + 5f, rect.y + 5f, rect.width - 10f, rect.height - 10f), circleTexture);
+            SmoothArtwork.DrawTexture(new Rect(rect.x + 5f, rect.y + 5f, rect.width - 10f, rect.height - 10f), circleTexture);
         }
         GUI.color = previous;
         DrawAnimalFrame(portrait, 0, 1,
@@ -1864,6 +2211,8 @@ public sealed class AnimalRaceUI : MonoBehaviour
         }
     }
 
+    private Texture2D payoutFaultAtlas;
+    public static Rect PayoutFaultUv { get { return new Rect(0f,92f/128f,144f/160f,18f/128f); } }
     private void DrawActiveOverlay()
     {
         if (settingsDisplay != null && settingsDisplay.IsVisible)
@@ -1874,14 +2223,28 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
         if (faultDisplay != null && faultDisplay.IsVisible)
         {
+            bool payoutFault=displayController.FaultCode==2 || displayController.FaultCode==3;
+            if(payoutFault) {
+                if(payoutFaultAtlas==null) payoutFaultAtlas=Resources.Load<Texture2D>("PayoutFaultAtlas");
+                if(payoutFaultAtlas!=null) {
+                    DrawColorRect(new Rect(0,0,1280,720),new Color(0,0,0,.88f));
+                    GUI.DrawTexture(new Rect(424,333,432,54),Resources.Load<Texture2D>("IsolatedPrompts/fault1"));
+                    return;
+                }
+            }
             DrawOverlay(
-                "设备故障",
+                payoutFault ? "退币故障，请检修" : "设备故障",
                 "游戏已停止",
                 faultDisplay.Detail,
                 new Color(0.34f, 0.07f, 0.07f, 0.96f),
                 true);
             return;
         }
+
+        if(displayController.IsStandbyDemo && !displayController.Network.Mode) return;
+        if (HasRecoveredOriginalArtwork() && ShouldShowRecoveryWinner(
+                displayController.CurrentPage, displayController.RecoveredWin, displayController.WinPoints)) return;
+        if (IsCollectionPage(displayController.CurrentPage) && HasRecoveredOriginalArtwork()) return;
 
         if (ShouldSuppressPostRaceOverlay(
                 displayController.CurrentPage,
@@ -1891,16 +2254,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
             return;
         }
 
-        if (payoutDisplay != null && payoutDisplay.IsVisible)
-        {
-            DrawOverlay(
-                payoutDisplay.Headline,
-                displayController.PayoutComplete ? "处理完成" : "正在处理",
-                payoutDisplay.Detail,
-                new Color(0.05f, 0.24f, 0.22f, 0.94f),
-                false);
-            return;
-        }
+        if (displayController.CurrentPage==DisplayPage.Payout) return;
 
         if (resultDisplay != null && resultDisplay.IsVisible)
         {
@@ -1924,15 +2278,31 @@ public sealed class AnimalRaceUI : MonoBehaviour
             return;
         }
 
-        if (displayController.CurrentPage == DisplayPage.Loading)
-        {
-            DrawOverlay(
-                "正在连接 H743",
-                "等待状态同步",
-                displayController.DeviceInfo,
-                new Color(0.04f, 0.12f, 0.16f, 0.94f),
-                false);
+    }
+
+    private GUIStyle connectionTitleStyle;
+    private float connectionBarStarted=-1f;
+    private Texture2D historyOccupiedPanel;
+    public static Rect ConnectionBarBounds { get { return new Rect(420f,360f,440f,26f); } }
+    private void DrawConnectionScreen()
+    {
+        DrawColorRect(new Rect(0,0,1280,720),Color.black);
+        if(connectionTitleStyle==null) {
+            connectionTitleStyle=CreateLabel(32,TextAnchor.MiddleCenter,Color.white);
+            connectionTitleStyle.font=uiFont;
         }
+        GUI.Label(new Rect(340f,275f,600f,66f),"动物竞技",connectionTitleStyle);
+        Rect bar=ConnectionBarBounds;
+        DrawColorRect(bar,Color.white);
+        DrawColorRect(new Rect(bar.x+3,bar.y+3,bar.width-6,bar.height-6),Color.black);
+        if(connectionBarStarted<0f) connectionBarStarted=Time.unscaledTime;
+        float progress=ConnectionFill(Time.unscaledTime-connectionBarStarted);
+        DrawColorRect(new Rect(bar.x+5,bar.y+5,(bar.width-10)*progress,bar.height-10),new Color32(0,76,210,255));
+    }
+    public static float ConnectionFill(float elapsed) { return Mathf.Clamp01(elapsed/3f); }
+    private void DrawJackpotFireworks()
+    {
+        // Fireworks belong to the opening only, never the finish/payout.
     }
 
     private void DrawOverlay(
@@ -1967,6 +2337,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
         panelTexture = CreateSolidTexture(new Color(0.08f, 0.11f, 0.13f, 0.98f));
         selectedTexture = CreateSolidTexture(new Color(0.06f, 0.27f, 0.32f, 1f));
         circleTexture = CreateCircleTexture(64);
+        animalShadowTexture=CreateAnimalShadowTexture();
 
         topLabelStyle = CreateLabel(37, TextAnchor.MiddleLeft, Color.white);
         topLabelStyle.font = arcadeFont != null ? arcadeFont : uiFont;
@@ -2009,7 +2380,7 @@ public sealed class AnimalRaceUI : MonoBehaviour
     {
         Color old = GUI.color;
         GUI.color = color;
-        GUI.DrawTexture(rect, whiteTexture);
+        SmoothArtwork.DrawTexture(rect, whiteTexture);
         GUI.color = old;
     }
 
@@ -2065,8 +2436,9 @@ public sealed class AnimalRaceUI : MonoBehaviour
 
     private void OnDestroy()
     {
+        DestroyTexture(historyOccupiedPanel);
+        DestroyTexture(animalShadowTexture);
         foreach(Texture2D texture in clippedHistoryPortraits) DestroyTexture(texture);
-        foreach(Texture2D texture in clippedBottomPortraits) DestroyTexture(texture);
         DestroyTexture(whiteTexture);
         DestroyTexture(circleTexture);
         DestroyTexture(darkTexture);

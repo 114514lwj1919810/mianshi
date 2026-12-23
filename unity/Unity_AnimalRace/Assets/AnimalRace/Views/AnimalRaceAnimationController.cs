@@ -23,7 +23,13 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
     private uint activeSequence = uint.MaxValue;
     private uint activeRound;
     private int activeWinner;
+    private int activePartner;
     private float raceStartedAt;
+    private float jackpotIntroStartedAt;
+    private bool jackpotIntro;
+    private float PresentationTime { get { return displayController!=null?displayController.PresentationTime:Time.unscaledTime; } }
+    public bool IsJackpotIntro { get { return jackpotIntro && IsRunning && PresentationTime<raceStartedAt; } }
+    public float JackpotIntroElapsed { get { return Mathf.Max(0,PresentationTime-jackpotIntroStartedAt); } }
     private float raceMotionDurationSeconds = 1f;
     private bool finishHoldActive;
     private float finishHoldStartedAt;
@@ -54,7 +60,7 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
         get
         {
             return finishHoldActive
-                ? Mathf.Max(0f, Time.unscaledTime - finishHoldStartedAt)
+                ? Mathf.Max(0f, PresentationTime - finishHoldStartedAt)
                 : 0f;
         }
     }
@@ -63,7 +69,7 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
         get
         {
             return finishSceneLocked
-                ? Mathf.Max(0f, Time.unscaledTime - finishHoldStartedAt)
+                ? Mathf.Max(0f, PresentationTime - finishHoldStartedAt)
                 : 0f;
         }
     }
@@ -86,7 +92,8 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
             // their own seeded pace and can move ahead of or behind the camera.
             float elapsed = VisualPreviewProgress >= 0f
                 ? VisualPreviewProgress * Course.Duration
-                : Mathf.Clamp(Time.unscaledTime - raceStartedAt, 0f, Course.Duration);
+                : Mathf.Clamp(PresentationTime - raceStartedAt, 0f, Course.Duration);
+            if(IsJackpotIntro) return Course.InitialCameraLeft;
             return Course.GetCameraLeft(elapsed);
         }
     }
@@ -103,6 +110,7 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
 
     private void Awake()
     {
+        Application.targetFrameRate=60;
         if (displayController == null)
         {
             displayController = FindObjectOfType<DisplayStateController>();
@@ -122,6 +130,7 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
         {
             return;
         }
+        if(displayController.GameplayPaused) return;
 
         if (displayController.CurrentPage == DisplayPage.Setting &&
             (IsRunning || finishHoldActive))
@@ -129,16 +138,19 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
             if (!pausedByOverlay)
             {
                 pausedByOverlay = true;
-                pausedAt = Time.unscaledTime;
+                pausedAt = PresentationTime;
             }
             return;
         }
 
         if (displayController.CurrentPage == DisplayPage.Race)
         {
+            if(activeNetworkRound!=0U && displayController.Network.Mode && displayController.Network.Phase==4 &&
+               displayController.Network.Round==activeNetworkRound && displayController.Network.Connected)
+                raceStartedAt=Mathf.MoveTowards(raceStartedAt,displayController.Network.ScheduledAt-Time.unscaledTime+PresentationTime+(activePartner>0?JackpotPresentation.IntroSeconds:0f),Time.unscaledDeltaTime*.05f);
             if (pausedByOverlay)
             {
-                float pausedDuration = Time.unscaledTime - pausedAt;
+                float pausedDuration = PresentationTime - pausedAt;
                 raceStartedAt += pausedDuration;
                 if (finishHoldActive)
                 {
@@ -147,18 +159,19 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
                 pausedByOverlay = false;
             }
             if (activeSequence != displayController.CurrentSequence ||
-                activeWinner != displayController.WinnerId)
+                activeWinner != displayController.WinnerId || activePartner != displayController.PartnerId)
             {
                 BeginRace(
                     displayController.CurrentSequence,
                     displayController.CurrentRound,
                     displayController.WinnerId,
-                    displayController.RaceDurationMilliseconds);
+                    displayController.RaceDurationMilliseconds,
+                    displayController.PartnerId);
             }
 
             if (finishHoldActive)
             {
-                TryCompleteFinishHold(Time.unscaledTime - finishHoldStartedAt);
+                TryCompleteFinishHold(PresentationTime - finishHoldStartedAt);
                 return;
             }
 
@@ -169,10 +182,19 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
                     Evaluate(VisualPreviewProgress);
                     return;
                 }
-                float progress = Mathf.Clamp01(
-                    (Time.unscaledTime - raceStartedAt) / raceMotionDurationSeconds);
+                if(!activeDemo && displayController.AudioTimelineEnabled) {
+                    if(IsJackpotIntro && !introAudioSent) introAudioSent=displayController.SendAudioEvent(1,0);
+                    if(PresentationTime>=raceStartedAt && !fireworksAudioEnded) fireworksAudioEnded=displayController.SendAudioEvent(2,0);
+                    if(PresentationTime>=raceStartedAt && !runAudioSent) runAudioSent=displayController.SendAudioEvent(3,0);
+                }
+                if(IsJackpotIntro || PresentationTime<raceStartedAt) return;
+                float elapsed = PresentationTime - raceStartedAt;
+                float progress = Mathf.Clamp01(elapsed / raceMotionDurationSeconds);
+                if (!finishAudioSent && !activeDemo && elapsed >= raceMotionDurationSeconds)
+                    finishAudioSent = displayController.SendMachineCommand(
+                        "AUDIO_RACE_OVER:seq=" + activeSequence + ",round=" + activeRound);
                 Evaluate(progress);
-                if (!TryFinishWhenWinnerCrosses() && progress >= 1f)
+                if (progress >= 1f && !TryFinishWhenWinnerCrosses())
                 {
                     FinishRace();
                 }
@@ -196,13 +218,36 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
 
     public void BeginRace(uint sequence, uint round, int winnerId, int durationMilliseconds)
     {
+        BeginRace(sequence, round, winnerId, durationMilliseconds, 0);
+    }
+
+    private readonly int[] audioPropCues=new int[6];
+    private readonly bool[] audioPropClosed=new bool[6];
+    private uint activeNetworkRound;
+    private bool finishAudioSent;
+    private bool introAudioSent,fireworksAudioEnded,runAudioSent;
+
+    public void BeginRace(uint sequence, uint round, int winnerId, int durationMilliseconds, int partnerId)
+    {
+        System.Array.Clear(audioPropCues,0,audioPropCues.Length);
+        System.Array.Clear(audioPropClosed,0,audioPropClosed.Length);
+        finishAudioSent = false; introAudioSent=fireworksAudioEnded=runAudioSent=false;
         activeSequence = sequence;
         activeRound = round;
         activeWinner = winnerId;
+        activePartner = partnerId;
         activeDemo = displayController != null && displayController.IsStandbyDemo;
         float totalDurationSeconds = Mathf.Max(0.25f, durationMilliseconds / 1000f);
+        bool linked=displayController!=null && displayController.Network.Mode && displayController.Network.Phase==4 && displayController.Network.Participating;
+        if(linked) totalDurationSeconds=displayController.Network.Duration/1000f;
         raceMotionDurationSeconds = totalDurationSeconds;
-        raceStartedAt = Time.unscaledTime;
+        raceStartedAt = PresentationTime;
+        if(linked) raceStartedAt=displayController.Network.ScheduledAt-Time.unscaledTime+PresentationTime;
+        float introSeconds=displayController!=null?displayController.RaceIntroMilliseconds/1000f:JackpotPresentation.IntroSeconds;
+        jackpotIntro=!activeDemo && partnerId>0 && introSeconds>0;
+        jackpotIntroStartedAt=linked?raceStartedAt:raceStartedAt-(JackpotPresentation.IntroSeconds-introSeconds);
+        if(!activeDemo && partnerId>0) raceStartedAt+=linked?JackpotPresentation.IntroSeconds:introSeconds;
+        activeNetworkRound=linked?displayController.Network.Round:0U;
         finishHoldActive = false;
         finishHoldStartedAt = 0f;
         finishSceneLocked = false;
@@ -216,8 +261,9 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
             activeCourseScene = Mathf.Clamp(ObstacleSceneIndexOverride, 0, 2);
         else if (ui != null && ui.HasObstacleArtwork)
             activeCourseScene = ui.GetActiveSceneIndex();
+        if(linked) activeCourseScene=(int)((displayController.Network.Round-1U)%3U);
         presentation = new RacePresentationPlan(new RacePresentationRequest(winnerId,
-            activeCourseScene, raceMotionDurationSeconds, RacePresentationPlan.CreateSeed(sequence, round)));
+            activeCourseScene, raceMotionDurationSeconds, linked?displayController.Network.Seed:RacePresentationPlan.CreateSeed(sequence, round), partnerId));
         Evaluate(0f);
     }
 
@@ -232,6 +278,14 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
             {
                 obstaclePoses[index] = presentation.Sample(animalId, clamped * raceMotionDurationSeconds);
                 positions[index] = Course.ToPosition01(obstaclePoses[index].Foot.x);
+                int cue=obstaclePoses[index].PropAudioCue;
+                int window=obstaclePoses[index].PropAudioWindowMs;
+                if (IsRunning && !activeDemo && cue>0 && !audioPropClosed[index] && serialService != null &&
+                    (cue>audioPropCues[index] || window==0) &&
+                    serialService.SendText("PROP_AUDIO:"+activeSequence+","+activeRound+","+animalId+","+cue+","+window+"\r\n")) {
+                    audioPropCues[index]=cue;
+                    if(window==0) audioPropClosed[index]=true;
+                }
             }
             else
                 positions[index] = EvaluatePosition(animalId, activeWinner, clamped);
@@ -292,17 +346,23 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
             ? Course.ToPosition01(RaceCourseGeometry.GetFinishContactWorldX(activeWinner))
             : 1f;
         if (!IsRunning || finishHoldActive || !AnimalCatalog.IsValidId(activeWinner) ||
-            positions[activeWinner - 1] < finishContact - 0.001f / Course.ProgressSpan)
+            positions[activeWinner - 1] < finishContact - 0.001f / Course.ProgressSpan ||
+            (AnimalCatalog.IsValidId(activePartner) && positions[activePartner - 1] <
+                Course.ToPosition01(RaceCourseGeometry.GetFinishContactWorldX(activePartner)) - 0.001f / Course.ProgressSpan))
         {
             return false;
         }
 
         positions[activeWinner - 1] = finishContact;
+        if (AnimalCatalog.IsValidId(activePartner))
+            positions[activePartner - 1] = Course.ToPosition01(RaceCourseGeometry.GetFinishContactWorldX(activePartner));
 
         finishHoldActive = true;
-        finishHoldStartedAt = Time.unscaledTime;
+        finishHoldStartedAt = PresentationTime;
         finishSceneLocked = true;
         IsRunning = false;
+        if(!finishAudioSent && !activeDemo && displayController!=null)
+            finishAudioSent=displayController.SendMachineCommand("AUDIO_RACE_OVER:seq="+activeSequence+",round="+activeRound);
         NotifyRaceCompleted();
         return true;
     }
@@ -338,6 +398,7 @@ public sealed class AnimalRaceAnimationController : MonoBehaviour
         activeSequence = uint.MaxValue;
         activeRound = 0;
         activeWinner = 0;
+        activePartner = 0;
         Progress01 = 0f;
         IsRunning = false;
         raceOverSent = false;

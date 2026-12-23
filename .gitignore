@@ -25,6 +25,16 @@ local.properties
 *.aab
 *.jks
 *.keystore
+*.pem
+*.key
+*.p12
+*.pfx
+*.sec
+*.enc
+**/keys/
+**/out/
+**/Backup_*/
+**/Backups/
 
 # Keil generated files
 **/Objects/

@@ -14,6 +14,9 @@ public struct RaceObstaclePose
     public int BallFrame;
     public float ForwardSpeed;
     public float RunDistance;
+    public int PropAudioCue;
+    public int PropAudioWindowMs;
+    public float JumpProgress;
 }
 
 // A seeded, time-based course keeps sprite poses, feet and props on one trajectory.
@@ -351,7 +354,9 @@ public sealed class RaceObstacleTimeline
         if (segment.Phase == RaceObstaclePhase.BallRide) ballX = foot.x;
         return new RaceObstaclePose
         {
-            Foot = foot, Phase = segment.Phase, SourceFrame = frame,
+            Foot = foot, Phase = segment.Phase, SourceFrame = frame,PropAudioCue=PropAudioCueAt(time),
+            PropAudioWindowMs=PropAudioRemainingMs(time),
+            JumpProgress=segment.Phase==RaceObstaclePhase.Jumping?p:-1f,
             BarrelWorldX = barrelWorldX,
             BallWorldX = scene == 2 ? ballX : PropWorldX,
             BallFrame = scene == 2 && time > rideStart
@@ -359,6 +364,21 @@ public sealed class RaceObstacleTimeline
             ForwardSpeed = segment.Motion.SampleSpeed(localTime),
             RunDistance = segment.RunDistanceBefore + (segment.Phase == RaceObstaclePhase.Running ? distance : 0f)
         };
+    }
+    public int PropAudioCueAt(float elapsed)
+    {
+        int cue=0;
+        foreach(Segment segment in segments) {
+            if(segment.Start>elapsed) break;
+            if(segment.Phase==RaceObstaclePhase.Jumping) cue++;
+        }
+        // Three leaf landings; the final jump back to the bank has no fourth call.
+        return Mathf.Min(cue,scene==1?3:scene==2?2:scene==0?1:0);
+    }
+    public int PropAudioRemainingMs(float elapsed)
+    {
+        return elapsed>=InteractionStart && elapsed<InteractionEnd
+            ? Mathf.CeilToInt((InteractionEnd-elapsed)*1000f):0;
     }
 
     public float[] GetPhaseBoundaries()

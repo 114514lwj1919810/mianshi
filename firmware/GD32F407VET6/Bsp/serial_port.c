@@ -10,8 +10,8 @@
 static uint32_t s_usart;
 static uint8_t s_initialized;
 static uint8_t s_tx_ring[SERIAL_TX_RING_SIZE];
-static uint16_t s_tx_head;
-static uint16_t s_tx_tail;
+static volatile uint16_t s_tx_head, s_tx_tail;
+static volatile uint8_t s_tx_activity;
 static char s_line_build[SERIAL_PORT_MAX_LINE_LENGTH + 1U];
 static uint16_t s_line_build_length;
 static uint8_t s_line_discarding;
@@ -20,6 +20,31 @@ static uint16_t s_line_lengths[SERIAL_LINE_QUEUE_SIZE];
 static uint8_t s_line_head;
 static uint8_t s_line_tail;
 static SerialPortStats s_stats;
+static uint8_t s_rx_ring[2048];
+static volatile uint16_t s_rx_head,s_rx_tail;
+
+void USART2_IRQHandler(void)
+{
+    uint32_t status=USART_STAT0(USART2);
+    if(status&(USART_STAT0_RBNE|USART_STAT0_ORERR)) {
+        uint8_t value=(uint8_t)usart_data_receive(USART2);
+        uint16_t next=(uint16_t)((s_rx_head+1U)&2047U);
+        if(status&USART_STAT0_ORERR) s_stats.uart_error++;
+        if(status&USART_STAT0_RBNE) {
+            if(next==s_rx_tail) s_stats.rx_ring_overflow++;
+            else { s_rx_ring[s_rx_head]=value; __DMB(); s_rx_head=next; }
+        }
+    }
+    if((status & USART_STAT0_TBE) && (USART_CTL0(USART2) & USART_CTL0_TBEIE)) {
+        if(s_tx_tail != s_tx_head) {
+            uint8_t value = s_tx_ring[s_tx_tail];
+            usart_data_transmit(USART2,value);
+            s_tx_tail = (uint16_t)((s_tx_tail+1U)&SERIAL_TX_RING_MASK);
+            if(value=='\n') s_tx_activity=1U;
+        }
+        if(s_tx_tail == s_tx_head) usart_interrupt_disable(USART2,USART_INT_TBE);
+    }
+}
 
 static size_t SerialPort_LineLength(const char *line)
 {
@@ -122,11 +147,28 @@ bool SerialPort_Init(uint32_t usart_periph)
     s_line_tail = 0U;
     memset(&s_stats, 0, sizeof(s_stats));
     s_initialized = 1U;
+    s_rx_head=s_rx_tail=0U;
+    if(s_usart==USART2) {
+        nvic_irq_enable(USART2_IRQn,2U,0U);
+        usart_interrupt_enable(USART2,USART_INT_RBNE);
+    }
     return true;
 }
 
 void SerialPort_Poll(void)
 {
+    if(s_usart==USART2) {
+        while(!SerialPort_LineQueueIsFull() && s_rx_tail!=s_rx_head) {
+            uint8_t value=s_rx_ring[s_rx_tail];
+            __DMB(); s_rx_tail=(uint16_t)((s_rx_tail+1U)&2047U);
+            SerialPort_ProcessRxByte(value);
+        }
+        if(s_tx_activity) {
+            s_tx_activity=0U;
+            BoardIO_NotifyCommunicationActivity();
+        }
+        return;
+    }
     while((s_initialized != 0U) &&
           (SerialPort_LineQueueIsFull() == 0U) &&
           (usart_flag_get(s_usart, USART_FLAG_RBNE) != RESET))
@@ -162,6 +204,7 @@ bool SerialPort_SendLine(const char *line)
     size_t length;
     size_t required;
     uint16_t free_space;
+    uint16_t head;
     uint16_t index;
 
     if((s_initialized == 0U) || (line == NULL))
@@ -191,17 +234,19 @@ bool SerialPort_SendLine(const char *line)
         return false;
     }
 
-    for(index = 0U; index < (uint16_t)length; index++)
-    {
-        s_tx_ring[s_tx_head] = (uint8_t)line[index];
-        s_tx_head = (uint16_t)((s_tx_head + 1U) & SERIAL_TX_RING_MASK);
+    /* Single producer: publish only complete lines to the interrupt consumer. */
+    head=s_tx_head;
+    for(index=0U; index<(uint16_t)length; index++) {
+        s_tx_ring[head]=(uint8_t)line[index];
+        head=(uint16_t)((head+1U)&SERIAL_TX_RING_MASK);
     }
-    s_tx_ring[s_tx_head] = '\r';
-    s_tx_head = (uint16_t)((s_tx_head + 1U) & SERIAL_TX_RING_MASK);
-    s_tx_ring[s_tx_head] = '\n';
-    s_tx_head = (uint16_t)((s_tx_head + 1U) & SERIAL_TX_RING_MASK);
-
-    SerialPort_PollTx();
+    s_tx_ring[head]='\r';
+    head=(uint16_t)((head+1U)&SERIAL_TX_RING_MASK);
+    s_tx_ring[head]='\n';
+    __DMB();
+    s_tx_head=(uint16_t)((head+1U)&SERIAL_TX_RING_MASK);
+    if(s_usart==USART2) usart_interrupt_enable(USART2,USART_INT_TBE);
+    else SerialPort_PollTx();
     return true;
 }
 

@@ -112,6 +112,21 @@ public abstract class SequencedProtocolMessage : ProtocolMessage
     }
 
     public uint Sequence { get; private set; }
+    public int BetStepPoints { get; internal set; }
+    public bool HasAudioTimeline { get; internal set; }
+    public bool HasOutcomeJournal { get; internal set; }
+    public int OutcomeId { get; internal set; }
+    public int WinnerMask { get; internal set; }
+    public uint SchemeId { get; internal set; }
+    public uint SchemeVersion { get; internal set; }
+    public int SettlementStage { get; internal set; }
+    public int CommittedAward { get; internal set; }
+    public bool HasBonusJournal { get; internal set; }
+    public int BonusPoints { get; internal set; }
+    public int BonusDisplay { get; internal set; }
+    public int BonusMultiplier { get; internal set; }
+    public bool BonusActive { get; internal set; }
+    public int IntroRemaining { get; internal set; }
 }
 
 public sealed class HelloMessage : ProtocolMessage
@@ -157,7 +172,9 @@ public sealed class FullStateMessage : SequencedProtocolMessage
         int payoutTarget,
         int payoutDone,
         int settingIndex,
-        int faultCode)
+        int faultCode,
+        int partnerId = 0,
+        bool isJackpot = false)
         : base(ProtocolCommand.FullState, rawLine, sequence)
     {
         Mode = mode;
@@ -170,6 +187,8 @@ public sealed class FullStateMessage : SequencedProtocolMessage
         Bets = bets;
         Odds = odds;
         WinnerId = winnerId;
+        PartnerId = partnerId;
+        IsJackpot = isJackpot;
         WinTotal = winTotal;
         WinRemaining = winRemaining;
         LastWin = lastWin;
@@ -198,6 +217,8 @@ public sealed class FullStateMessage : SequencedProtocolMessage
     public int[] Bets { get; private set; }
     public int[] Odds { get; private set; }
     public int WinnerId { get; private set; }
+    public int PartnerId { get; private set; }
+    public bool IsJackpot { get; private set; }
     public int WinTotal { get; private set; }
     public int WinRemaining { get; private set; }
     public int LastWin { get; private set; }
@@ -276,11 +297,13 @@ public sealed class BalanceUpdateMessage : SequencedProtocolMessage
 
 public sealed class ShowRaceMessage : SequencedProtocolMessage
 {
-    public ShowRaceMessage(string rawLine, uint sequence, uint round, int winnerId, int durationMilliseconds, int[] bets, int[] odds, bool isDemo)
+    public ShowRaceMessage(string rawLine, uint sequence, uint round, int winnerId, int durationMilliseconds, int[] bets, int[] odds, bool isDemo, int partnerId = 0, bool isJackpot = false)
         : base(ProtocolCommand.ShowRace, rawLine, sequence)
     {
         Round = round;
         WinnerId = winnerId;
+        PartnerId = partnerId;
+        IsJackpot = isJackpot;
         DurationMilliseconds = durationMilliseconds;
         Bets = bets;
         Odds = odds;
@@ -289,6 +312,8 @@ public sealed class ShowRaceMessage : SequencedProtocolMessage
 
     public uint Round { get; private set; }
     public int WinnerId { get; private set; }
+    public int PartnerId { get; private set; }
+    public bool IsJackpot { get; private set; }
     public int DurationMilliseconds { get; private set; }
     public int[] Bets { get; private set; }
     public int[] Odds { get; private set; }
@@ -297,12 +322,14 @@ public sealed class ShowRaceMessage : SequencedProtocolMessage
 
 public sealed class ShowResultMessage : SequencedProtocolMessage
 {
-    public ShowResultMessage(string rawLine, uint sequence, uint round, string result, int winnerId, int odds, int winTotal, int winRemaining, int credit, int durationMilliseconds, bool isDemo)
+    public ShowResultMessage(string rawLine, uint sequence, uint round, string result, int winnerId, int odds, int winTotal, int winRemaining, int credit, int durationMilliseconds, bool isDemo, int partnerId = 0, bool isJackpot = false)
         : base(ProtocolCommand.ShowResult, rawLine, sequence)
     {
         Round = round;
         Result = result;
         WinnerId = winnerId;
+        PartnerId = partnerId;
+        IsJackpot = isJackpot;
         Odds = odds;
         WinTotal = winTotal;
         WinRemaining = winRemaining;
@@ -314,6 +341,8 @@ public sealed class ShowResultMessage : SequencedProtocolMessage
     public uint Round { get; private set; }
     public string Result { get; private set; }
     public int WinnerId { get; private set; }
+    public int PartnerId { get; private set; }
+    public bool IsJackpot { get; private set; }
     public int Odds { get; private set; }
     public int WinTotal { get; private set; }
     public int WinRemaining { get; private set; }
@@ -415,17 +444,20 @@ public sealed class ShowPayoutMessage : SequencedProtocolMessage
 
 public sealed class ShowPayoutProgressMessage : SequencedProtocolMessage
 {
-    public ShowPayoutProgressMessage(string rawLine, uint sequence, int target, int done, int remainder)
+    public ShowPayoutProgressMessage(string rawLine, uint sequence, int target, int done, int remainder, int credit=-1)
         : base(ProtocolCommand.ShowPayoutProgress, rawLine, sequence)
     {
         Target = target;
         Done = done;
         Remainder = remainder;
+        Credit=credit;
     }
 
     public int Target { get; private set; }
     public int Done { get; private set; }
     public int Remainder { get; private set; }
+    public int Credit { get; private set; }
+    public bool HasCredit { get { return Credit>=0; } }
 }
 
 public sealed class ShowPayoutDoneMessage : SequencedProtocolMessage

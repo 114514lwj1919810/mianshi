@@ -93,6 +93,7 @@ public static class ArcadeAvatarArtwork
     // placement is in top-left-origin normalized coordinates within the destination frame.
     public static Texture2D CreateMaskedPortrait(Texture2D source,Rect uv,Rect placement,bool history)
     {
+        source = (Texture2D)SmoothArtwork.Resolve(source);
         int size=history?192:FrameSize;
         var pixels=new Color[size*size];
         for(int y=0;y<size;y++) for(int x=0;x<size;x++)
@@ -103,7 +104,7 @@ public static class ArcadeAvatarArtwork
             float rx=history ? .433f : .455f*.985f, ry=history ? .433f : .49f*.985f;
             float radial=new Vector2((nx-.5f)/rx,(ny-.5f)/ry).magnitude;
             Color c=source.GetPixelBilinear(uv.x+u*uv.width,uv.y+(1f-v)*uv.height);
-            c.a*=Mathf.Clamp01((1f-radial)*size*.43f);
+            if(!history) c.a*=Mathf.Clamp01((1f-radial)*size*.43f);
             pixels[y*size+x]=c;
         }
         return MakeTexture(size,pixels,history?"History portrait mask":"Bottom portrait mask");

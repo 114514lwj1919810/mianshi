@@ -15,7 +15,6 @@ int main(void)
     IN_init();
     SW_init();
     OUT_init();
-    OUT_bit_reset(0xFFFFU);
     LED1_init();
     LED1_off();
 

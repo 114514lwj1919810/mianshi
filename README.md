@@ -11,6 +11,22 @@ GD32F407VET6 与 Android Unity 组成的嵌入式赛跑系统。GD32 负责输�
 | `unity/Unity_AnimalRace` | Unity 2018.4.36f1 工程源码、资源、Android AAR 串口插件和编辑器构建脚本 |
 | `firmware/GD32F407VET6` | GD32F407VET6 应用源码、协议、服务、测试和 Keil 工程 |
 | `bootloader/AnimalRace_GD32F407VE` | TF 卡安全 IAP Bootloader、A/B 应用槽、签名校验和 Keil 工程 |
+| `phone/MachineLedger` | 独立手机机台账本及打码规则管理工程、测试、构建脚本和指定安装包 |
+
+## 同步版本
+
+- GD32：12140009
+- Unity：12140010
+- 手机机台账本：12140001
+
+手机安装包：`phone/MachineLedger/release/机台账本_12140001.apk`。
+
+手机源码位于 `phone/MachineLedger/src/main/java/com/local/machineledger`，
+构建入口为 `phone/MachineLedger/build.ps1`，需本地 Android SDK、JDK、Gradle 和原签名证书。
+签名参数通过环境变量 `MACHINELEDGER_STORE_PASSWORD`、`MACHINELEDGER_KEY_ALIAS`、
+`MACHINELEDGER_KEY_PASSWORD` 提供。Unity 签名参数通过 `ANIMALRACE_KEYSTORE`、
+`ANIMALRACE_KEYSTORE_PASSWORD`、`ANIMALRACE_KEY_ALIAS` 提供。
+本仓库不提供生产签名凭据，构建前请配置自己的本地签名环境。
 
 ## 工程入口
 
@@ -50,7 +66,7 @@ Bootloader 面向 512 KiB Flash 的 GD32F407VET6，应用 A/B 槽分别位于 `0
 
 ## 仓库约定
 
-- 不提交 Unity `Library`、`Temp`、构建 APK 和日志。
+- 不提交 Unity `Library`、`Temp`、构建 APK 和日志。手机目录中指定的发布 APK 除外。
 - 不提交 Keil `Output`、`Objects`、映射文件和本机用户配置。
 - 不提交 Android 签名文件、密钥库或本机路径配置。
 - Unity 的 `.meta` 文件必须与资源同时提交。

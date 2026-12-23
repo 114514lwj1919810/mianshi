@@ -18,6 +18,26 @@
 #include "protocol_builder.h"
 #include "board_timer.h"
 #include <stdio.h>
+#include <string.h>
+
+static uint8_t Step(char *buffer,size_t size,const GameAuthorityState *s)
+{
+    size_t used=strlen(buffer); int n;
+    if(used>=size) return 0U;
+    n=snprintf(buffer+used,size-used,",bs=%lu",(unsigned long)s->settings.bet_points);
+    return n>0 && (size_t)n<size-used;
+}
+static uint8_t Journal(char *buffer,size_t size,const GameAuthorityState *s)
+{
+    size_t used=strlen(buffer);
+    int32_t intro=(int32_t)(s->race_deadline_tick-BoardTimer_Millis())-5000-(int32_t)s->settings.race_duration_ms;
+    if(!s->reward.partner_id || s->state!=GAME_STATE_WAIT_RACE_OVER || intro<0) intro=0;
+    if(intro>15024) intro=15024;
+    int n=snprintf(buffer+used,size-used,",ov=1,oi=%u,wm=%u,pi=%lu,pv=%lu,sp=%u,aw=%lu,bv=%u,bp=%lu,ba=%u,il=%ld,av=1,bs=%lu,bd=%lu,bm=%u",
+        s->eleven.outcome,s->eleven.mask,(unsigned long)s->eleven.locked_id,
+        (unsigned long)s->eleven.locked_version,(unsigned)s->state,(unsigned long)s->committed_award,s->bonus_formula_version>=2U?s->bonus_formula_version:1U,(unsigned long)s->bonus_points,(unsigned)s->bonus_active,(long)intro,(unsigned long)s->settings.bet_points,(unsigned long)s->bonus_display,(unsigned)s->bonus_multiplier);
+    return n>0 && (size_t)n<size-used;
+}
 
 static unsigned long Remaining(uint32_t deadline,uint32_t allowance)
 {
@@ -61,13 +81,13 @@ uint8_t ProtocolBuilder_FullState(char *buffer, size_t size, const GameAuthority
         size,
         "F:s=%lu,p=%s,r=%lu,c=%lu,t=%lu,i=%u,"
         "b=%lu|%lu|%lu|%lu|%lu|%lu,o=%lu|%lu|%lu|%lu|%lu|%lu,"
-        "w=%u,wt=%lu,wr=%lu,l=%lu,"
+        "w=%u,p2=%u,j=%u,wt=%lu,wr=%lu,l=%lu,"
         "rs=%lu,es=%lu,cs=%lu,ca=%u,"
         "pp=%lu,f=%lu,pt=%lu,pd=%lu,rt=%lu,et=%lu,ct=%lu",
         (unsigned long)sequence,
         GameAuthority_StateName(state->state),
         (unsigned long)state->round_id,
-        (unsigned long)state->balance_points,
+        (unsigned long)GameAuthority_DisplayCredit(state),
         (unsigned long)GameAuthority_TotalBet(state),
         (unsigned int)state->selected_id,
         (unsigned long)state->bets[0],
@@ -83,6 +103,8 @@ uint8_t ProtocolBuilder_FullState(char *buffer, size_t size, const GameAuthority
         (unsigned long)state->odds[4],
         (unsigned long)state->odds[5],
         (unsigned int)state->winner_id,
+        (unsigned int)state->reward.partner_id,
+        (unsigned int)state->reward.planned_jackpot,
         (unsigned long)state->win_total_points,
         (unsigned long)state->win_remaining_points,
         (unsigned long)state->last_win_points,
@@ -98,7 +120,7 @@ uint8_t ProtocolBuilder_FullState(char *buffer, size_t size, const GameAuthority
         state->state==GAME_STATE_WAIT_RESULT_OVER?Remaining(state->result_deadline_tick,2000):0UL,
         state->state==GAME_STATE_WIN_COLLECTING?Remaining(state->collect_deadline_tick,0):0UL);
 
-    return ProtocolBuilder_CheckLength(length, size);
+    return ProtocolBuilder_CheckLength(length, size) && Journal(buffer,size,state);
 }
 
 uint8_t ProtocolBuilder_ShowIdle(char *buffer, size_t size, const GameAuthorityState *state, uint32_t sequence)
@@ -114,7 +136,7 @@ uint8_t ProtocolBuilder_ShowIdle(char *buffer, size_t size, const GameAuthorityS
         (unsigned long)state->balance_points,
         (unsigned long)state->last_win_points,
         (unsigned long)state->win_remaining_points);
-    return ProtocolBuilder_CheckLength(length, size);
+    return ProtocolBuilder_CheckLength(length, size) && Step(buffer,size,state);
 }
 
 uint8_t ProtocolBuilder_ShowBetting(char *buffer, size_t size, const GameAuthorityState *state, uint32_t sequence)
@@ -146,7 +168,7 @@ uint8_t ProtocolBuilder_ShowBetting(char *buffer, size_t size, const GameAuthori
         (unsigned long)state->odds[5],
         (unsigned long)state->pending_payout_coins,
         (unsigned long)state->fault_code);
-    return ProtocolBuilder_CheckLength(length, size);
+    return ProtocolBuilder_CheckLength(length, size) && Step(buffer,size,state);
 }
 
 uint8_t ProtocolBuilder_ShowSetting(char *buffer, size_t size, const GameAuthorityState *state, uint32_t sequence)
@@ -176,7 +198,7 @@ uint8_t ProtocolBuilder_ShowPayout(char *buffer, size_t size, const GameAuthorit
         size,
         "SHOW_PAYOUT:seq=%lu,balance_before=%lu,coins=%lu,remainder=%lu",
         (unsigned long)sequence,
-        (unsigned long)(state->balance_points + state->pending_payout_coins * state->payout_unit_locked),
+        (unsigned long)GameAuthority_DisplayCredit(state),
         (unsigned long)state->pending_payout_coins,
         (unsigned long)state->balance_points);
     return ProtocolBuilder_CheckLength(length, size);
@@ -203,11 +225,13 @@ uint8_t ProtocolBuilder_ShowRace(char *buffer, size_t size, const GameAuthorityS
     length = snprintf(
         buffer,
         size,
-        "SHOW_RACE:seq=%lu,round=%lu,winner=%u,duration_ms=%lu,"
+        "SHOW_RACE:seq=%lu,round=%lu,winner=%u,partner=%u,jackpot=%u,duration_ms=%lu,"
         "bets=%lu|%lu|%lu|%lu|%lu|%lu,odds=%lu|%lu|%lu|%lu|%lu|%lu",
         (unsigned long)state->race_seq,
         (unsigned long)state->round_id,
         (unsigned int)state->winner_id,
+        (unsigned int)state->reward.partner_id,
+        (unsigned int)state->reward.planned_jackpot,
         (unsigned long)state->settings.race_duration_ms,
         (unsigned long)state->locked_bets[0],
         (unsigned long)state->locked_bets[1],
@@ -221,7 +245,7 @@ uint8_t ProtocolBuilder_ShowRace(char *buffer, size_t size, const GameAuthorityS
         (unsigned long)state->locked_odds[3],
         (unsigned long)state->locked_odds[4],
         (unsigned long)state->locked_odds[5]);
-    return ProtocolBuilder_CheckLength(length, size);
+    return ProtocolBuilder_CheckLength(length, size) && Journal(buffer,size,state);
 }
 
 uint8_t ProtocolBuilder_ShowResult(char *buffer, size_t size, const GameAuthorityState *state)
@@ -231,18 +255,20 @@ uint8_t ProtocolBuilder_ShowResult(char *buffer, size_t size, const GameAuthorit
     length = snprintf(
         buffer,
         size,
-        "SHOW_RESULT:seq=%lu,round=%lu,result=%s,winner=%u,odds=%lu,"
+        "SHOW_RESULT:seq=%lu,round=%lu,result=%s,winner=%u,partner=%u,jackpot=%u,odds=%lu,"
         "win_total=%lu,win_remaining=%lu,credit=%lu,duration_ms=%lu",
         (unsigned long)state->result_seq,
         (unsigned long)state->round_id,
         (state->win_points > 0U) ? "WIN" : "LOSE",
         (unsigned int)state->winner_id,
+        (unsigned int)state->reward.partner_id,
+        (unsigned int)state->reward.planned_jackpot,
         (unsigned long)state->locked_odds[state->winner_id - 1U],
         (unsigned long)state->win_total_points,
         (unsigned long)state->win_remaining_points,
         (unsigned long)state->balance_points,
         (unsigned long)state->settings.result_duration_ms);
-    return ProtocolBuilder_CheckLength(length, size);
+    return ProtocolBuilder_CheckLength(length, size) && Journal(buffer,size,state);
 }
 
 uint8_t ProtocolBuilder_ShowDemoRace(char *buffer, size_t size, const GameAuthorityState *state,

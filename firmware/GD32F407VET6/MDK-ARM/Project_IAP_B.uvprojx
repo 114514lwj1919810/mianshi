@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<?xml version='1.0' encoding='utf-8'?>
 <Project xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="project_projx.xsd">
 
   <SchemaVersion>2.1</SchemaVersion>
@@ -20,28 +20,28 @@
           <PackID>GigaDevice.GD32F4xx_DFP.3.5.0</PackID>
           <PackURL>https://gd32mcu.com</PackURL>
           <Cpu>IRAM(0x20000000,0x020000) IRAM2(0x10000000,0x010000) IROM(0x08000000,0x080000) CPUTYPE("Cortex-M4") FPU2 CLOCK(12000000) ELITTLE</Cpu>
-          <FlashUtilSpec></FlashUtilSpec>
-          <StartupFile></StartupFile>
+          <FlashUtilSpec />
+          <StartupFile />
           <FlashDriverDll>UL2CM3(-S0 -C0 -P0 -FD20000000 -FC1000 -FN1 -FF0GD32F4xx_512KB -FS08000000 -FL080000 -FP0($$Device:GD32F407VE$Flash\GD32F4xx_512KB.FLM))</FlashDriverDll>
           <DeviceId>0</DeviceId>
           <RegisterFile>$$Device:GD32F407VE$Device\F4XX\Include\gd32f4xx.h</RegisterFile>
-          <MemoryEnv></MemoryEnv>
-          <Cmp></Cmp>
-          <Asm></Asm>
-          <Linker></Linker>
-          <OHString></OHString>
-          <InfinionOptionDll></InfinionOptionDll>
-          <SLE66CMisc></SLE66CMisc>
-          <SLE66AMisc></SLE66AMisc>
-          <SLE66LinkerMisc></SLE66LinkerMisc>
+          <MemoryEnv />
+          <Cmp />
+          <Asm />
+          <Linker />
+          <OHString />
+          <InfinionOptionDll />
+          <SLE66CMisc />
+          <SLE66AMisc />
+          <SLE66LinkerMisc />
           <SFDFile>$$Device:GD32F407VE$SVD\GD32F4xx.svd</SFDFile>
           <bCustSvd>0</bCustSvd>
           <UseEnv>0</UseEnv>
-          <BinPath></BinPath>
-          <IncludePath></IncludePath>
-          <LibPath></LibPath>
-          <RegisterFilePath></RegisterFilePath>
-          <DBRegisterFilePath></DBRegisterFilePath>
+          <BinPath />
+          <IncludePath />
+          <LibPath />
+          <RegisterFilePath />
+          <DBRegisterFilePath />
           <TargetStatus>
             <Error>0</Error>
             <ExitCodeStop>0</ExitCodeStop>
@@ -63,8 +63,8 @@
           <BeforeCompile>
             <RunUserProg1>0</RunUserProg1>
             <RunUserProg2>0</RunUserProg2>
-            <UserProg1Name></UserProg1Name>
-            <UserProg2Name></UserProg2Name>
+            <UserProg1Name />
+            <UserProg2Name />
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>
             <nStopU1X>0</nStopU1X>
@@ -73,8 +73,8 @@
           <BeforeMake>
             <RunUserProg1>0</RunUserProg1>
             <RunUserProg2>0</RunUserProg2>
-            <UserProg1Name></UserProg1Name>
-            <UserProg2Name></UserProg2Name>
+            <UserProg1Name />
+            <UserProg2Name />
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>
             <nStopB1X>0</nStopB1X>
@@ -84,14 +84,14 @@
             <RunUserProg1>1</RunUserProg1>
             <RunUserProg2>0</RunUserProg2>
             <UserProg1Name>C:\Keil_v5\Backup.001\ARM\ARMCLANG\bin\fromelf.exe --bin -o ".\output\ANIMAL_IAP_B\ANIMAL_IAP_B.bin" "#L"</UserProg1Name>
-            <UserProg2Name></UserProg2Name>
+            <UserProg2Name />
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>
             <nStopA1X>0</nStopA1X>
             <nStopA2X>0</nStopA2X>
           </AfterMake>
           <SelectedForBatchBuild>0</SelectedForBatchBuild>
-          <SVCSIdString></SVCSIdString>
+          <SVCSIdString />
         </TargetCommonOption>
         <CommonProperty>
           <UseCPPCompiler>0</UseCPPCompiler>
@@ -105,8 +105,8 @@
           <AssembleAssemblyFile>0</AssembleAssemblyFile>
           <PublicsOnly>0</PublicsOnly>
           <StopOnExitCode>3</StopOnExitCode>
-          <CustomArgument></CustomArgument>
-          <IncludeLibraryModules></IncludeLibraryModules>
+          <CustomArgument />
+          <IncludeLibraryModules />
           <ComprImg>1</ComprImg>
         </CommonProperty>
         <DllOption>
@@ -139,11 +139,11 @@
           </Flash1>
           <bUseTDR>1</bUseTDR>
           <Flash2>BIN\UL2CM3.DLL</Flash2>
-          <Flash3></Flash3>
-          <Flash4></Flash4>
-          <pFcarmOut></pFcarmOut>
-          <pFcarmGrp></pFcarmGrp>
-          <pFcArmRoot></pFcArmRoot>
+          <Flash3 />
+          <Flash4 />
+          <pFcarmOut />
+          <pFcarmGrp />
+          <pFcArmRoot />
           <FcArmLst>0</FcArmLst>
         </Utilities>
         <TargetArmAds>
@@ -176,7 +176,7 @@
             <RvctClst>0</RvctClst>
             <GenPPlst>0</GenPPlst>
             <AdsCpuType>"Cortex-M4"</AdsCpuType>
-            <RvctDeviceName></RvctDeviceName>
+            <RvctDeviceName />
             <mOS>0</mOS>
             <uocRom>0</uocRom>
             <uocRam>0</uocRam>
@@ -308,11 +308,11 @@
                 <Size>0x10000</Size>
               </OCR_RVCT10>
             </OnChipMemories>
-            <RvctStartVector></RvctStartVector>
+            <RvctStartVector />
           </ArmAdsMisc>
           <Cads>
             <interw>1</interw>
-            <Optim>4</Optim>
+            <Optim>6</Optim>
             <oTime>0</oTime>
             <SplitLS>0</SplitLS>
             <OneElfS>1</OneElfS>
@@ -334,9 +334,9 @@
             <v6WtE>0</v6WtE>
             <v6Rtti>0</v6Rtti>
             <VariousControls>
-              <MiscControls></MiscControls>
+              <MiscControls />
               <Define>GD32F407,BOOT_APP_BASE=0x08040000</Define>
-              <Undefine></Undefine>
+              <Undefine />
               <IncludePath>..\Drivers\CMSIS\GD\GD32F4xx\Include;..\Drivers\CMSIS;..\Drivers\GD32F4xx_standard_peripheral\Include;..\Core;..\Bsp;..\Service;..\App;..\Protocol;..\Services;..\User;..\;..\BootSupport</IncludePath>
             </VariousControls>
           </Cads>
@@ -352,10 +352,10 @@
             <useXO>0</useXO>
             <uClangAs>0</uClangAs>
             <VariousControls>
-              <MiscControls></MiscControls>
-              <Define></Define>
-              <Undefine></Undefine>
-              <IncludePath></IncludePath>
+              <MiscControls />
+              <Define />
+              <Undefine />
+              <IncludePath />
             </VariousControls>
           </Aads>
           <LDads>
@@ -367,13 +367,13 @@
             <useFile>1</useFile>
             <TextAddressRange>0x08040000</TextAddressRange>
             <DataAddressRange>0x20000000</DataAddressRange>
-            <pXoBase></pXoBase>
+            <pXoBase />
             <ScatterFile>IAP_B.sct</ScatterFile>
-            <IncludeLibs></IncludeLibs>
-            <IncludeLibsPath></IncludeLibsPath>
-            <Misc></Misc>
-            <LinkerInputFile></LinkerInputFile>
-            <DisabledWarnings></DisabledWarnings>
+            <IncludeLibs />
+            <IncludeLibsPath />
+            <Misc />
+            <LinkerInputFile />
+            <DisabledWarnings />
           </LDads>
         </TargetArmAds>
       </TargetOption>
@@ -406,6 +406,17 @@
               <FileType>1</FileType>
               <FilePath>..\Service\audio.c</FilePath>
             </File>
+<File><FileName>race_mixer.c</FileName><FileType>1</FileType><FilePath>..\Service\race_mixer.c</FilePath></File>
+<File><FileName>audio_store.c</FileName><FileType>1</FileType><FilePath>..\Service\audio_store.c</FilePath></File>
+<File><FileName>ff_size.c</FileName><FileType>1</FileType><FilePath>..\Service\AudioImport\ff_size.c</FilePath></File>
+<File><FileName>ffunicode.c</FileName><FileType>1</FileType><FilePath>..\Service\AudioImport\ffunicode.c</FilePath></File>
+<File><FileName>diskio.c</FileName><FileType>1</FileType><FilePath>..\Service\AudioImport\diskio.c</FilePath></File>
+<File><FileName>boot_sd.c</FileName><FileType>1</FileType><FilePath>..\Service\AudioImport\boot_sd.c</FilePath></File>
+<File><FileName>tf_port.c</FileName><FileType>1</FileType><FilePath>..\Service\AudioImport\tf_port.c</FilePath></File>
+<File><FileName>race_audio.c</FileName><FileType>1</FileType><FilePath>..\Service\race_audio.c</FilePath></File>
+<File><FileName>pt8211.c</FileName><FileType>1</FileType><FilePath>..\Service\pt8211.c</FilePath></File>
+<File><FileName>spi0.c</FileName><FileType>1</FileType><FilePath>..\Bsp\spi0.c</FilePath></File>
+<File><FileName>w25q128.c</FileName><FileType>1</FileType><FilePath>..\Bsp\w25q128.c</FilePath></File>
             <File>
               <FileName>input_service.c</FileName>
               <FileType>1</FileType>
@@ -440,6 +451,11 @@
               <FileName>settings_flash.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\User\settings_flash.c</FilePath>
+            </File>
+            <File>
+              <FileName>machine_lock.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\machine_lock.c</FilePath>
             </File>
             <File>
               <FileName>game_settings.c</FileName>
@@ -693,7 +709,7 @@
             </File>
           </Files>
         </Group>
-      <Group><GroupName>BootSupport</GroupName><Files><File><FileName>boot_contract.c</FileName><FileType>1</FileType><FilePath>..\BootSupport\boot_contract.c</FilePath></File></Files></Group></Groups>
+      <Group><GroupName>BootSupport</GroupName><Files><File><FileName>boot_contract.c</FileName><FileType>1</FileType><FilePath>..\BootSupport\boot_contract.c</FilePath></File></Files></Group><Group><GroupName>Link race_link.c</GroupName><Files><File><FileName>race_link.c</FileName><FileType>1</FileType><FilePath>E:\game-pro\GD32\run-horse\game\Application\Service\race_link.c</FilePath></File></Files></Group><Group><GroupName>Link link_wire.c</GroupName><Files><File><FileName>link_wire.c</FileName><FileType>1</FileType><FilePath>E:\game-pro\GD32\run-horse\game\Application\Service\link_wire.c</FilePath></File></Files></Group></Groups>
     </Target>
   </Targets>
 

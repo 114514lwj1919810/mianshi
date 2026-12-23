@@ -15,6 +15,7 @@
 #include "boot_fat32.h"
 #include "boot_secure.h"
 #include "boot_security.h"
+#include "boot_watchdog.h"
 #include <string.h>
 
 void boot_port_init(void);
@@ -24,6 +25,7 @@ void boot_jump(uint32_t base);
  * therefore one shared 512-byte buffer is sufficient. */
 static uint8_t buffer[512];
 static const char *const image_name[2] = {"APP_A.ENC", "APP_B.ENC"};
+#include "boot_uart.inc"
 
 static void secure_zero(void *data, uint32_t size)
 {
@@ -54,7 +56,7 @@ static void log_uid(const uint8_t uid[BOOT_DEVICE_UID_SIZE])
 
 static int open_image(uint32_t slot, uint32_t size, boot_fat32_file_t *file)
 {
-    return boot_fat32_open_path("IAP", image_name[slot], file) == BOOT_FAT32_OK &&
+    return source_open("IAP", image_name[slot], file) == BOOT_FAT32_OK &&
            file->size == size;
 }
 
@@ -85,8 +87,9 @@ static int authenticate_image(uint32_t slot, const BootSecurePackage *package,
     BootSecure_BuildImageAad(package, slot, aad);
     BootCrypto_GcmAuthInit(&auth, key, nonce, aad, sizeof(aad));
     while (total < size) {
-        if (boot_fat32_read(&file, buffer, sizeof(buffer), &count) != BOOT_FAT32_OK ||
+        if (source_read(&file, buffer, sizeof(buffer), &count) != BOOT_FAT32_OK ||
             count == 0U || count > size - total) {
+            boot_log(slot==0U?"VERIFY_READ_FAIL_A\r\n":"VERIFY_READ_FAIL_B\r\n");
             goto done;
         }
         if (total == 0U) {
@@ -98,6 +101,7 @@ static int authenticate_image(uint32_t slot, const BootSecurePackage *package,
     }
     BootCrypto_GcmAuthFinish(&auth, actual_tag);
     if (!BootCrypto_Equal(actual_tag, expected_tag, sizeof(actual_tag))) {
+        boot_log(slot==0U?"VERIFY_TAG_FAIL_A\r\n":"VERIFY_TAG_FAIL_B\r\n");
         goto done;
     }
 
@@ -106,6 +110,7 @@ static int authenticate_image(uint32_t slot, const BootSecurePackage *package,
     BootCrypto_GcmCtrInit(&ctr, key, nonce);
     BootCrypto_GcmCtrCrypt(&ctr, first_block, first_block, first_size);
     if (!Boot_VectorValid(first_block, slot, size)) {
+        boot_log(slot==0U?"VERIFY_VECTOR_FAIL_A\r\n":"VERIFY_VECTOR_FAIL_B\r\n");
         goto done;
     }
     ok = 1;
@@ -138,9 +143,9 @@ static int load_content_key(const BootDeviceIdentity *identity,
     int ok=0;
 
     BootSecure_RecipientLookup(identity,package->release,lookup);
-    if(boot_fat32_open_path("IAP","DEVICES.SEC",&file)!=BOOT_FAT32_OK ||
+    if(source_open("IAP","DEVICES.SEC",&file)!=BOOT_FAT32_OK ||
        file.size<sizeof(header) ||
-       boot_fat32_read(&file,(uint8_t *)&header,sizeof(header),&count)!=BOOT_FAT32_OK ||
+       source_read(&file,(uint8_t *)&header,sizeof(header),&count)!=BOOT_FAT32_OK ||
        count!=sizeof(header))goto done;
     if(header.magic!=BOOT_RECIPIENT_FILE_MAGIC || header.format!=BOOT_SECURE_FORMAT ||
        header.model!=BOOT_MODEL || header.release!=package->release ||
@@ -151,7 +156,7 @@ static int load_content_key(const BootDeviceIdentity *identity,
     BootCrypto_Sha256Update(&sha,(const uint8_t *)&header,sizeof(header));
     for(index=0U;index<header.count;++index)
     {
-        if(boot_fat32_read(&file,(uint8_t *)&record,sizeof(record),&count)!=BOOT_FAT32_OK ||
+        if(source_read(&file,(uint8_t *)&record,sizeof(record),&count)!=BOOT_FAT32_OK ||
            count!=sizeof(record))goto done;
         BootCrypto_Sha256Update(&sha,(const uint8_t *)&record,sizeof(record));
         if(BootCrypto_Equal(record.lookup,lookup,sizeof(lookup)))
@@ -193,7 +198,7 @@ static int load_secure_manifest(BootSecurePackage *package,
         /* The compact FAT32 reader supports DOS 8.3 names only.  Keep the
          * identity filename at exactly 8+3 characters; PROVISION.SEC has a
          * nine-character base name and therefore cannot be found here. */
-        if (boot_fat32_open_path("IAP", "IDENTITY.SEC", &file) != BOOT_FAT32_OK ||
+        if (uart_source || boot_fat32_open_path("IAP", "IDENTITY.SEC", &file) != BOOT_FAT32_OK ||
             file.size != sizeof(*identity) ||
             boot_fat32_read(&file, (uint8_t *)identity, sizeof(*identity), &count) != BOOT_FAT32_OK ||
             count != sizeof(*identity) || !BootSecure_ProvisionIdentity(identity) ||
@@ -203,12 +208,12 @@ static int load_secure_manifest(BootSecurePackage *package,
         }
         boot_log("IDENTITY_PROVISIONED_ONCE\r\n");
     }
-    if (boot_fat32_open_path("IAP", "UPDATE.SEC", &file) != BOOT_FAT32_OK) {
+    if (source_open("IAP", "UPDATE.SEC", &file) != BOOT_FAT32_OK) {
         boot_log("NO_SECURE_PACKAGE\r\n");
         return 0;
     }
     if (file.size != sizeof(*package) ||
-        boot_fat32_read(&file, (uint8_t *)package, sizeof(*package), &count) != BOOT_FAT32_OK ||
+        source_read(&file, (uint8_t *)package, sizeof(*package), &count) != BOOT_FAT32_OK ||
         count != sizeof(*package) || !BootSecure_VerifyManifest(package)) {
         boot_log("SECURE_MANIFEST_REJECTED\r\n");
         return 0;
@@ -222,6 +227,9 @@ static void try_update(BootRecord *record, int *have_record)
     BootDeviceIdentity identity;
     BootSecurePackage package;
     BootGcmCtr ctr;
+    BootGcmAuth write_auth;
+    uint8_t write_aad[BOOT_SECURE_IMAGE_AAD_SIZE],write_tag[BOOT_GCM_TAG_SIZE];
+    int updated=0;
     uint8_t content_key[32];
     const uint8_t *nonce;
     uint32_t slot;
@@ -234,22 +242,24 @@ static void try_update(BootRecord *record, int *have_record)
     memset(&package, 0, sizeof(package));
     memset(content_key, 0, sizeof(content_key));
 
-    if (boot_fat32_mount() != BOOT_FAT32_OK) {
+    if (!uart_source && boot_fat32_mount() != BOOT_FAT32_OK) {
         boot_log("TF_NOT_READY\r\n");
         goto done;
     }
-    boot_log("TF_FAT32_OK\r\n");
+    boot_log(uart_source?"UART_IAP_SOURCE\r\n":"TF_FAT32_OK\r\n");
     if (!load_secure_manifest(&package, &identity)) {
         goto done;
     }
     if (*have_record &&
         (record->phase == BOOT_TRIAL ||
          record->rejected_release == package.release ||
-         package.release <= (record->release[0] > record->release[1] ?
-                             record->release[0] : record->release[1]) ||
+         package.release <= record->release[record->active] ||
+         (record->phase!=BOOT_WRITING && package.release<=record->release[1U-record->active]) ||
          (record->release[record->active] == package.release &&
           Boot_AppValid(record, record->active)))) {
         boot_log("PACKAGE_SKIPPED\r\n");
+        if(uart_source && record->phase!=BOOT_TRIAL && record->release[record->active]==package.release &&
+           Boot_AppValid(record,record->active)) updated=1;
         goto done;
     }
 
@@ -292,6 +302,7 @@ static void try_update(BootRecord *record, int *have_record)
     }
     *have_record = 1;
     boot_log(slot == 0U ? "WRITE_A\r\n" : "WRITE_B\r\n");
+    if(uart_source) uart_text(slot==0U?"IAP_WRITE:2\r\n":"IAP_WRITE:3\r\n");
 
     for (offset = 0U; offset < BOOT_APP_SIZE; offset += 0x20000UL) {
         if (!Boot_FlashErase(Boot_Base(slot) + offset)) {
@@ -301,13 +312,16 @@ static void try_update(BootRecord *record, int *have_record)
     }
 
     BootCrypto_GcmCtrInit(&ctr, content_key, nonce);
+    BootSecure_BuildImageAad(&package,slot,write_aad);
+    BootCrypto_GcmAuthInit(&write_auth,content_key,nonce,write_aad,sizeof(write_aad));
     offset = 0U;
     while (offset < size) {
-        if (boot_fat32_read(&file, buffer, sizeof(buffer), &count) != BOOT_FAT32_OK ||
+        if (source_read(&file, buffer, sizeof(buffer), &count) != BOOT_FAT32_OK ||
             count == 0U || count > size - offset) {
             boot_log("READ_ENCRYPTED_IMAGE_FAIL\r\n");
             goto done;
         }
+        BootCrypto_GcmAuthUpdate(&write_auth,buffer,count);
         BootCrypto_GcmCtrCrypt(&ctr, buffer, buffer, count);
         if (!Boot_FlashWrite(Boot_Base(slot) + offset, buffer, count)) {
             boot_log("WRITE_FAIL\r\n");
@@ -316,7 +330,9 @@ static void try_update(BootRecord *record, int *have_record)
         offset += count;
     }
 
-    if (Boot_Crc((const void *)Boot_Base(slot), size) != crc ||
+    BootCrypto_GcmAuthFinish(&write_auth,write_tag);
+    if (!BootCrypto_Equal(write_tag,slot==0U?package.tag_a:package.tag_b,sizeof(write_tag)) ||
+        Boot_Crc((const void *)Boot_Base(slot), size) != crc ||
         !Boot_VectorValid((const void *)Boot_Base(slot), slot, size)) {
         boot_log("FLASH_PLAINTEXT_VERIFY_FAIL\r\n");
         goto done;
@@ -329,9 +345,12 @@ static void try_update(BootRecord *record, int *have_record)
         goto done;
     }
     boot_log("UPDATE_OK_TRIAL\r\n");
+    updated=1;
     boot_led(3U);
 
 done:
+    if(uart_source) uart_text(updated?"IAP_TRIAL\r\n":"IAP_FAILED\r\n");
+    secure_zero(&write_auth,sizeof(write_auth));
     secure_zero(&ctr, sizeof(ctr));
     secure_zero(content_key, sizeof(content_key));
     secure_zero(&identity, sizeof(identity));
@@ -364,8 +383,10 @@ static int adopt_factory(BootRecord *record)
 
 int main(void)
 {
+	
     BootRecord record;
     int have_record;
+    int uart_ready=0;
     uint32_t slot;
 #if defined(BOOT_TRACE)
     uint8_t chip_uid[BOOT_DEVICE_UID_SIZE];
@@ -408,7 +429,12 @@ int main(void)
     if (!have_record) {
         have_record = adopt_factory(&record);
     }
+    uart_init();
+    uart_ready=1;
+    uart_source=uart_wait(1200U);
+    if(uart_source) uart_text("IAP_BEGIN\r\n");
     try_update(&record, &have_record);
+    uart_source=0;
 
     /* Reload committed state; never trust RAM after a failed metadata write. */
     have_record = Boot_Load(&record);
@@ -452,6 +478,11 @@ int main(void)
 halt:
     boot_log("NO_BOOTABLE_APP_RESET_WITH_VALID_CARD\r\n");
     while (1) {
+        if(uart_ready && uart_wait(800U)) {
+            uart_source=1; uart_text("IAP_BEGIN\r\n");
+            try_update(&record,&have_record);
+            NVIC_SystemReset();
+        }
         boot_led(1U);
         HAL_Delay(800U);
     }

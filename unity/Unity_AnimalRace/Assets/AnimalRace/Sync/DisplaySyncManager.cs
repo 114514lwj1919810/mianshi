@@ -26,7 +26,8 @@ public sealed class DisplaySyncManager
             duplicates.Clear();
             duplicates.TryRemember(message.Command, sequenced.Sequence);
             var state=(FullStateMessage)message;
-            if(state.RaceSequence!=0) duplicates.TryRemember(ProtocolCommand.ShowRace,state.RaceSequence);
+            // A durable prepared result is not an applied race presentation.
+            if(state.RaceSequence!=0 && state.Phase!="RACE_PREPARE") duplicates.TryRemember(ProtocolCommand.ShowRace,state.RaceSequence);
             if(state.ResultSequence!=0) duplicates.TryRemember(ProtocolCommand.ShowResult,state.ResultSequence);
             if(state.CollectSequence!=0) duplicates.TryRemember(ProtocolCommand.WinTransferUpdate,state.CollectSequence);
             return true;

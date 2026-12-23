@@ -16,6 +16,8 @@ public sealed class ResultDisplay : MonoBehaviour
     private float shownAt;
     private bool completionSent;
     private bool activeDemo;
+    private float announcementDoneAt=-1f;
+    private float PresentationTime { get { return displayController.PresentationTime; } }
 
     public DisplayStateController DisplayController
     {
@@ -51,6 +53,7 @@ public sealed class ResultDisplay : MonoBehaviour
 
     private void Update()
     {
+        if(displayController!=null && displayController.GameplayPaused) return;
         if (!IsVisible)
         {
             activeSequence = uint.MaxValue;
@@ -60,14 +63,23 @@ public sealed class ResultDisplay : MonoBehaviour
         if (activeSequence != displayController.CurrentSequence)
         {
             activeSequence = displayController.CurrentSequence;
-            shownAt = Time.unscaledTime;
+            shownAt = PresentationTime;
             completionSent = false;
             activeDemo = displayController.IsStandbyDemo;
+            announcementDoneAt=-1f;
         }
 
         float durationSeconds = GetPresentationDurationSeconds(
             displayController.ResultDurationMilliseconds, activeDemo);
-        if (!completionSent && Time.unscaledTime - shownAt >= durationSeconds)
+        if(displayController.BonusActive && !activeDemo) durationSeconds=JackpotPresentation.RainEndSeconds;
+        bool elapsedReady=PresentationTime-shownAt>=durationSeconds;
+        if(displayController.AudioTimelineEnabled && !activeDemo) {
+            if(displayController.AudioPresentationDone && announcementDoneAt<0f) announcementDoneAt=PresentationTime;
+            elapsedReady=IsAudioCompletionReady(displayController.AudioPresentationDone,
+                displayController.BonusActive,displayController.BonusElapsed);
+            if(PresentationTime-shownAt>=(displayController.BonusActive?32f:20f)) elapsedReady=true;
+        }
+        if (!completionSent && elapsedReady)
         {
             completionSent = true;
             uint completedRound = displayController.CurrentRound;
@@ -89,6 +101,11 @@ public sealed class ResultDisplay : MonoBehaviour
         }
     }
 
+    public static bool IsAudioCompletionReady(bool audioDone,bool bonusActive,float bonusElapsed)
+    {
+        return audioDone && (!bonusActive || bonusElapsed>=JackpotPresentation.RainEndSeconds);
+    }
+
     public static float GetPresentationDurationSeconds(int requestedMilliseconds)
     {
         return GetPresentationDurationSeconds(requestedMilliseconds, false);
@@ -106,7 +123,12 @@ public sealed class ResultDisplay : MonoBehaviour
 
     public string Headline
     {
-        get { return displayController == null ? string.Empty : displayController.WinnerName + "获胜"; }
+        get {
+            if (displayController == null) return string.Empty;
+            return displayController.PartnerId == 0
+                ? displayController.WinnerName + "获胜"
+                : displayController.WinnerName + "与" + AnimalCatalog.GetName(displayController.PartnerId) + "并列第一";
+        }
     }
 
     public string Detail
@@ -124,7 +146,9 @@ public sealed class ResultDisplay : MonoBehaviour
             }
 
             return "本局中奖：" + displayController.WinTotalPoints + "积分\n" +
-                   "赔率：" + displayController.ResultOdds + "倍\n" +
+                   (displayController.PartnerId == 0
+                       ? "赔率：" + displayController.ResultOdds + "倍\n"
+                       : "两只分别按各自倍率结算\n") +
                    "奖励已进入 WIN，尚未加入 CREDIT\n" +
                    "WIN：" + displayController.WinPoints + "  CREDIT：" +
                    displayController.Balance;

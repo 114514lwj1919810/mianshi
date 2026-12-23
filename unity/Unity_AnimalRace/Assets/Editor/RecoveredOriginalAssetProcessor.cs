@@ -295,15 +295,15 @@ public static class RecoveredOriginalAssetProcessor
             rows.Add(pair);
         }
 
-        var runFrames = new List<ComponentBounds>(4);
-        for (int row = 1; row < 5; row++)
+        var runFrames = new List<ComponentBounds>(AnimalRunFrames.Count);
+        for (int frame = 0; frame < AnimalRunFrames.Count; frame++)
         {
-            runFrames.Add(rows[row][0]);
+            runFrames.Add(rows[AnimalRunFrames.SourceRow(frame)][0]);
         }
 
         WriteStrip(pixels, source.width, source.height, runFrames, runPath);
         WriteStrip(pixels, source.width, source.height,
-            new List<ComponentBounds> { rows[0][0] }, idlePath);
+            new List<ComponentBounds> { rows[AnimalRunFrames.IdleSourceRow][0] }, idlePath);
         ConfigureImporter(runPath, false, true);
         ConfigureImporter(idlePath, false, true);
     }

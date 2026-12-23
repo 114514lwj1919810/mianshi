@@ -24,6 +24,10 @@ public sealed class FaultDisplay : MonoBehaviour
             {
                 return string.Empty;
             }
+            if (displayController.FaultCode == 2 || displayController.FaultCode == 3)
+            {
+                return "退币故障，请检修";
+            }
 
             string explanation = displayController.FaultDetail == "coin_sensor_timeout"
                 ? "出币传感器等待超时"

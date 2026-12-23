@@ -4,7 +4,119 @@ using System.Globalization;
 
 public sealed class GameProtocolParser
 {
+    // Q1:seq,round,credit,selected,step,6 stakes,6 odds,CRC16 (decimal).
+    // Every packet is self-contained, so a missed edit never shifts later bets.
+    private static bool TryFastBet(string line, out ProtocolMessage message, out string error)
+    {
+        message = null;
+        error = "Invalid Q1 snapshot";
+        int end = line.LastIndexOf(',');
+        if (end < 3 || line.Length > 200) return false;
+        uint crc = 65535;
+        int[] bets = new int[6], odds = new int[6];
+        uint seq = 0, round = 0, value = 0;
+        int credit = 0, selected = 0, step = 0, total = 0, field = 0, digits = 0;
+        for (int i = 0; i <= line.Length; i++) {
+            char c = i == line.Length ? ',' : line[i];
+            if (i < end) {
+                crc ^= c;
+                for (int bit = 0; bit < 8; bit++)
+                    crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xA001u : 0u);
+            }
+            if (i < 3) continue;
+            if (c != ',') {
+                if (c < '0' || c > '9' || ++digits > 10) return false;
+                uint digit = (uint)(c - '0');
+                if (value > (uint.MaxValue - digit) / 10) return false;
+                value = value * 10 + digit;
+                continue;
+            }
+            if (digits == 0 || (field >= 2 && value > int.MaxValue)) return false;
+            if (field == 0) seq = value;
+            else if (field == 1) round = value;
+            else if (field == 2) credit = (int)value;
+            else if (field == 3) selected = (int)value;
+            else if (field == 4) step = (int)value;
+            else if (field < 11) {
+                if (value > int.MaxValue - total) return false;
+                bets[field - 5] = (int)value;
+                total += (int)value;
+            } else if (field < 17) {
+                if (value == 0) return false;
+                odds[field - 11] = (int)value;
+            } else if (field != 17 || value != crc) return false;
+            field++;
+            digits = 0;
+            value = 0;
+        }
+        if (field != 18 || seq == 0 || selected < 1 || selected > 6 ||
+            (step != 1 && step != 5 && step != 10 && step != 20 && step != 50 && step != 100 && step != 500)) return false;
+        message = new ShowBettingMessage(line, seq, round, credit, total, selected, bets, odds) { BetStepPoints = step };
+        error = null;
+        return true;
+    }
+
     public bool TryParse(string rawLine, out ProtocolMessage message, out string error)
+    {
+        if (rawLine != null && rawLine.StartsWith("Q1:", StringComparison.Ordinal))
+            return TryFastBet(rawLine, out message, out error);
+        if(!TryParseCore(rawLine,out message,out error)) return false;
+        var sequenced=message as SequencedProtocolMessage;
+        if(sequenced==null) return true;
+        try {
+            Dictionary<string,string> fields;
+            if(!TryParseFields(rawLine.Substring(rawLine.IndexOf(':')+1),out fields,out error)) { message=null; return false; }
+            string step;
+            if(fields.TryGetValue("bs",out step)) {
+                sequenced.BetStepPoints=int.Parse(step,CultureInfo.InvariantCulture);
+                if(Array.IndexOf(new[]{1,5,10,20,50,100,500},sequenced.BetStepPoints)<0) throw new FormatException("Invalid bet step");
+            }
+            string audio;
+            if(fields.TryGetValue("av",out audio)) {
+                if(audio!="1") throw new FormatException("Unsupported audio timeline");
+                sequenced.HasAudioTimeline=true;
+            }
+            if(!fields.ContainsKey("ov")) return true;
+            if(fields["ov"]!="1") throw new FormatException("Unsupported outcome journal");
+            int outcome=int.Parse(fields["oi"],CultureInfo.InvariantCulture),mask=int.Parse(fields["wm"],CultureInfo.InvariantCulture);
+            uint id=uint.Parse(fields["pi"],CultureInfo.InvariantCulture),version=uint.Parse(fields["pv"],CultureInfo.InvariantCulture);
+            int stage=int.Parse(fields["sp"],CultureInfo.InvariantCulture),award=int.Parse(fields["aw"],CultureInfo.InvariantCulture);
+            if(stage<0 || stage>10 || award<0 || mask<0 || mask>63) throw new FormatException("Invalid settlement journal");
+            if(outcome!=255 && (outcome<0 || outcome>10 || ElevenOutcomeTable.Mask(outcome)!=mask ||
+               !((version>=4 && version<=7)?id>=100 && id<130:id>=90 && id<=98 && version>=1 && version<=3)))
+                throw new FormatException("Outcome/mask/version mismatch");
+            int actualMask=0;
+            var race=message as ShowRaceMessage; var result=message as ShowResultMessage; var full=message as FullStateMessage;
+            int winner=race!=null?race.WinnerId:result!=null?result.WinnerId:full!=null?full.WinnerId:0;
+            int partner=race!=null?race.PartnerId:result!=null?result.PartnerId:full!=null?full.PartnerId:0;
+            if(winner>0) actualMask|=1<<(winner-1);
+            if(partner>0) actualMask|=1<<(partner-1);
+            if(actualMask!=mask) throw new FormatException("Winner set mismatch");
+            if(result!=null && result.WinTotal!=award) throw new FormatException("Award mismatch");
+            sequenced.HasOutcomeJournal=true; sequenced.OutcomeId=outcome; sequenced.WinnerMask=mask;
+            sequenced.SchemeId=id; sequenced.SchemeVersion=version; sequenced.SettlementStage=stage; sequenced.CommittedAward=award;
+            if(fields.ContainsKey("bv")) {
+                int bonus=int.Parse(fields["bp"],CultureInfo.InvariantCulture),active=int.Parse(fields["ba"],CultureInfo.InvariantCulture),intro=int.Parse(fields["il"],CultureInfo.InvariantCulture);
+                bool expanded=fields["bv"]=="3",modern=fields["bv"]=="2" || expanded;
+                int ceiling=modern?int.Parse(fields["bd"],CultureInfo.InvariantCulture):bonus;
+                int multiplier=modern?int.Parse(fields["bm"],CultureInfo.InvariantCulture):0;
+                if((fields["bv"]!="1" && !modern) || active<0 || active>1 || intro<0 || intro>15024 ||
+                   (modern && (bonus<0 || bonus>(expanded?160000:100000) || ceiling<100 || ceiling>(expanded?1280500:800500) || ceiling%100!=0 || multiplier<0 || multiplier>(expanded?16:10) || (active==1 && bonus>=ceiling))) ||
+                   (!modern && bonus!=0 && (bonus<50 || bonus>1000 || bonus%10!=0)) ||
+                   (active==1 && (outcome<6 || award<bonus))) throw new FormatException("Invalid bonus journal");
+                sequenced.HasBonusJournal=true; sequenced.BonusPoints=bonus; sequenced.BonusActive=active==1; sequenced.IntroRemaining=intro;
+                sequenced.BonusDisplay=ceiling; sequenced.BonusMultiplier=multiplier;
+                if(modern && active==1 && race!=null &&
+                   (bonus!=(long)race.Bets[0]*multiplier || (!expanded && race.Bets[0]>0 && multiplier==0) || (race.Bets[0]==0 && multiplier!=0)))
+                    throw new FormatException("Lion bonus multiplier mismatch");
+            }
+            return true;
+        } catch(Exception exception) {
+            if(!(exception is FormatException) && !(exception is OverflowException) && !(exception is KeyNotFoundException)) throw;
+            error=exception.Message; message=null; return false;
+        }
+    }
+    private bool TryParseCore(string rawLine, out ProtocolMessage message, out string error)
     {
         message = null;
         error = string.Empty;
@@ -37,14 +149,19 @@ public sealed class GameProtocolParser
 
         if (command == "F")
         {
-            string[] shortKeys = {"s","p","r","c","t","i","b","o","w","wt","wr","l","rs","es","cs","ca","pp","f","pt","pd","rt","et","ct"};
-            string[] longKeys = {"seq","state","round","credit","total_bet","selected","bets","odds","winner","win_total","win_remaining","last_win","race_seq","result_seq","collect_seq","collect_active","pending_payout","fault","payout_target","payout_done","race_remaining_ms","result_remaining_ms","collect_remaining_ms"};
+            string[] shortKeys = {"s","p","r","c","t","i","b","o","w","p2","wt","wr","l","rs","es","cs","ca","pp","f","pt","pd","rt","et","ct"};
+            string[] longKeys = {"seq","state","round","credit","total_bet","selected","bets","odds","winner","partner","win_total","win_remaining","last_win","race_seq","result_seq","collect_seq","collect_active","pending_payout","fault","payout_target","payout_done","race_remaining_ms","result_remaining_ms","collect_remaining_ms"};
             var expanded = new Dictionary<string,string>(StringComparer.Ordinal);
             for (int i=0;i<shortKeys.Length;i++) {
                 string value;
-                if (!fields.TryGetValue(shortKeys[i], out value)) { error="Incomplete compact state: "+shortKeys[i]; return false; }
+                if (!fields.TryGetValue(shortKeys[i], out value)) {
+                    if (shortKeys[i] == "p2") value = "0";
+                    else { error="Incomplete compact state: "+shortKeys[i]; return false; }
+                }
                 expanded.Add(longKeys[i],value);
             }
+            string jackpot;
+            if (fields.TryGetValue("j", out jackpot)) expanded.Add("jackpot", jackpot);
             fields=expanded; command="FULL_STATE";
         }
 
@@ -177,7 +294,8 @@ public sealed class GameProtocolParser
             selectedId, bets, odds, winner, winTotal, winRemaining, lastWin,
             raceSequence, raceRemaining, resultSequence, resultRemaining,
             collectSequence, collectActive, collectRemaining, payoutTarget,
-            payoutDone, settingIndex, fault);
+            payoutDone, settingIndex, fault, GetOptionalInt(fields, "partner", 0),
+            GetOptionalInt(fields, "jackpot", 0) != 0);
         return true;
     }
 
@@ -256,9 +374,10 @@ public sealed class GameProtocolParser
             return false;
         }
         int[] bets = GetOptionalSixValues(fields, "bets", true, new int[AnimalCatalog.Count]);
-        int[] odds = GetOptionalSixValues(fields, "odds", false, new[] { 24, 24, 8, 6, 3, 3 });
+        int[] odds = GetOptionalSixValues(fields, "odds", false, new[] { 6, 5, 4, 3, 2, 1 });
         message = new ShowRaceMessage(rawLine, sequence, round, winner, duration, bets, odds,
-            GetOptionalInt(fields, "demo", 0) != 0);
+            GetOptionalInt(fields, "demo", 0) != 0, GetOptionalInt(fields, "partner", 0),
+            GetOptionalInt(fields, "jackpot", 0) != 0);
         return true;
     }
 
@@ -296,7 +415,8 @@ public sealed class GameProtocolParser
             return false;
         }
         message = new ShowResultMessage(rawLine, sequence, round, result, winner, odds, winTotal, remaining, credit, duration,
-            GetOptionalInt(fields, "demo", 0) != 0);
+            GetOptionalInt(fields, "demo", 0) != 0, GetOptionalInt(fields, "partner", 0),
+            GetOptionalInt(fields, "jackpot", 0) != 0);
         return true;
     }
 
@@ -411,8 +531,11 @@ public sealed class GameProtocolParser
         {
             return false;
         }
+        if(done>target) { error="Payout done exceeds target"; return false; }
+        int credit=-1;
+        if(fields.ContainsKey("credit") && !TryGetNonNegativeInt(fields,"credit",out credit,out error)) return false;
         message = new ShowPayoutProgressMessage(rawLine, sequence, target, done,
-            GetOptionalInt(fields, "remainder", Math.Max(0, target - done)));
+            GetOptionalInt(fields, "remainder", Math.Max(0, target - done)),credit);
         return true;
     }
 

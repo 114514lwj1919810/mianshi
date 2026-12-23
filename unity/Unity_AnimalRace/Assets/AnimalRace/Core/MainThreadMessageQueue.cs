@@ -1,9 +1,15 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEngine;
 
 public sealed class MainThreadMessageQueue : MonoBehaviour
 {
-    private readonly Queue<string> pending = new Queue<string>();
+    private struct Entry
+    {
+        public string Message;
+        public long QueuedAt;
+    }
+    private readonly Queue<Entry> pending = new Queue<Entry>();
 
     public int Count
     {
@@ -20,20 +26,29 @@ public sealed class MainThreadMessageQueue : MonoBehaviour
     {
         lock (pending)
         {
-            pending.Enqueue(message ?? string.Empty);
+            pending.Enqueue(new Entry { Message = message ?? string.Empty, QueuedAt = Stopwatch.GetTimestamp() });
         }
     }
 
     public bool TryDequeue(out string message)
+    {
+        long queuedAt;
+        return TryDequeue(out message, out queuedAt);
+    }
+
+    public bool TryDequeue(out string message, out long queuedAt)
     {
         lock (pending)
         {
             if (pending.Count == 0)
             {
                 message = null;
+                queuedAt = 0;
                 return false;
             }
-            message = pending.Dequeue();
+            Entry entry = pending.Dequeue();
+            message = entry.Message;
+            queuedAt = entry.QueuedAt;
             return true;
         }
     }

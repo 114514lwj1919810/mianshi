@@ -1,0 +1,27 @@
+{
+  "format":"machine-decoder-rule","schema":1,"id":"fireworks-h-v1","version":1,
+  "name":"烟花庆典 H1～H6","unit":"分",
+  "fields":[
+    {"key":"minutes","label":"H1 运行时间（分钟）","scale":0,"min":"0","max":"99999999"},
+    {"key":"coin_in","label":"H2 实体投币（枚）","scale":0,"min":"0","max":"99999999"},
+    {"key":"coin_out","label":"H3 实体退币（枚）","scale":0,"min":"0","max":"99999999"},
+    {"key":"check","label":"H4 校验码（8位）","scale":0,"min":"10000000","max":"39999999","digits":8},
+    {"key":"profit","label":"H5 利润（分，可为负数）","scale":0,"min":"-9999999","max":"99999999"},
+    {"key":"count","label":"H6 打码次数","scale":0,"min":"0","max":"99999999"}
+  ],
+  "formula":{
+    "finish":"trim_right","modulus":"100000000","digits":8,
+    "selector":{"field":"check","divisor":"10000000"},
+    "branches":[
+      {"case":"1","constant":"31415926","terms":[{"field":"minutes","factor":"37"},{"field":"coin_in","factor":"17"},{"field":"coin_out","factor":"29"},{"field":"profit","factor":"13","modulus":"100000000"},{"field":"count","factor":"97"},{"field":"check","factor":"7"}]},
+      {"case":"2","constant":"27182818","terms":[{"field":"minutes","factor":"61"},{"field":"coin_in","factor":"43"},{"field":"coin_out","factor":"11"},{"field":"profit","factor":"19","modulus":"100000000"},{"field":"count","factor":"131"},{"field":"check","factor":"3"}]},
+      {"case":"3","constant":"16180339","terms":[{"field":"minutes","factor":"23"},{"field":"coin_in","factor":"71"},{"field":"coin_out","factor":"53"},{"field":"profit","factor":"31","modulus":"100000000"},{"field":"count","factor":"173"},{"field":"check","factor":"9"}]}
+    ]
+  },
+  "summary":{"minutes":"minutes","total":"profit","current":"profit","count":"count","check":"check"},
+  "tests":[
+    {"number":"143003","values":{"minutes":"100","coin_in":"200","coin_out":"30","profit":"50","count":"2","check":"12345678"},"code":"11784448"},
+    {"number":"143003","values":{"minutes":"100","coin_in":"200","coin_out":"30","profit":"-50","count":"2","check":"22345678"},"code":"19942341"},
+    {"number":"1","values":{"minutes":"0","coin_in":"0","coin_out":"0","profit":"-1","count":"0","check":"32345678"},"code":"34072914"}
+  ]
+}

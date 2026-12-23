@@ -139,12 +139,22 @@ public sealed class VisualV32Tests
     public void RacersUseArcadeScaleAndFullCanvasPortraits()
     {
         Assert.AreEqual(new Vector2(220f, 141f), AnimalRaceUI.GetRacerBoundsSize(1));
-        Assert.AreEqual(new Vector2(220f, 217f), AnimalRaceUI.GetRacerBoundsSize(5));
+        Assert.AreEqual(new Vector2(220f, 204f), AnimalRaceUI.GetRacerBoundsSize(5));
         Assert.AreEqual(0f, AnimalRaceUI.GetRacerBottomPadding(1));
         Assert.AreEqual(0f, AnimalRaceUI.GetRacerBottomPadding(5));
         Assert.AreEqual(1f, AnimalRaceUI.GetRacerHorizontalScale(4));
         Assert.AreEqual(1f, AnimalRaceUI.GetRacerHorizontalScale(5));
         Assert.AreEqual(1f, AnimalRaceUI.GetRacerHorizontalScale(6));
+        Assert.AreEqual(10f, AnimalRaceUI.GetRacerVisualOffsetX(4));
+        Assert.AreEqual(0f, AnimalRaceUI.GetRacerVisualOffsetX(5));
+    }
+
+    [Test]
+    public void CreditValueRemainsInsideTheTopBarAfterRightShift()
+    {
+        Rect bounds = AnimalRaceUI.GetTopValueBounds(2);
+        Assert.AreEqual(508f, bounds.x);
+        Assert.LessOrEqual(bounds.xMax, 640f);
     }
 
     [Test]
@@ -217,9 +227,9 @@ public sealed class VisualV32Tests
         Rect last = AnimalRaceUI.GetHistoryIconBounds(9);
         Assert.AreEqual(new Rect(10f + 8f * 122f / 120f, 106f + 4f * 270f / 272f,
             47f * 122f / 120f, 47f * 270f / 272f), first);
-        Assert.AreEqual(new Rect(10f + 8f * 122f / 120f, 106f + 220f * 270f / 272f,
+        Assert.AreEqual(new Rect(10f + 8f * 122f / 120f, 106f + 112f * 270f / 272f,
             47f * 122f / 120f, 47f * 270f / 272f), fifth);
-        Assert.AreEqual(new Rect(10f + 65f * 122f / 120f, 106f + 4f * 270f / 272f,
+        Assert.AreEqual(new Rect(10f + 65f * 122f / 120f, 106f + 112f * 270f / 272f,
             47f * 122f / 120f, 47f * 270f / 272f), sixth);
         Assert.AreEqual(new Rect(10f + 65f * 122f / 120f, 106f + 220f * 270f / 272f,
             47f * 122f / 120f, 47f * 270f / 272f), last);
@@ -271,19 +281,21 @@ public sealed class VisualV32Tests
     }
 
     [Test]
-    public void BottomPortraitsFillTheArcadeMarqueeWithoutCoveringItsOuterFrame()
+    public void BottomPortraitsMatchPhotographedRomCellsWithoutEllipseClipping()
     {
         Rect first = AnimalRaceUI.GetBottomPortraitBounds(0);
         Rect last = AnimalRaceUI.GetBottomPortraitBounds(5);
-        Assert.AreEqual(new Rect(15f, 379f, 640f / 6f - 34f, 82f), first);
-        Assert.AreEqual(new Rect(10f + 5f * 640f / 6f, 382f,
-            640f / 6f - 20f, 71f), last);
-        Assert.AreEqual(461f, first.yMax);
-        Assert.AreEqual(453f, last.yMax);
-
-        Assert.AreEqual(451f, AnimalRaceUI.GetBottomPortraitBounds(2).yMax);
-        Assert.AreEqual(450f, AnimalRaceUI.GetBottomPortraitBounds(3).yMax);
-        Assert.AreEqual(448f, AnimalRaceUI.GetBottomPortraitBounds(4).yMax);
+        Assert.AreEqual(new Rect(-15.480f,369.953f,118.938f,109.241f),first);
+        Assert.AreEqual(new Rect(523.554f,373.311f,124.786f,114.695f),last);
+        Assert.AreEqual(new Rect(205.239f,374.166f,110.467f,96.292f),AnimalRaceUI.GetBottomPortraitBounds(2));
+        Assert.AreEqual(new Rect(306.438f,370.026f,120.178f,110.715f),AnimalRaceUI.GetBottomPortraitBounds(3));
+        Assert.AreEqual(new Rect(417.150f,377.533f,120.128f,111.024f),AnimalRaceUI.GetBottomPortraitBounds(4));
+        for(int i=0;i<6;i++)
+        {
+            Assert.AreEqual(new Rect(i/6f,0f,1f/6f,1f),AnimalRaceUI.GetBottomPortraitUv(i));
+            Assert.Less(AnimalRaceUI.GetBottomPortraitBounds(i).y,383f);
+            Assert.AreEqual(380f,AnimalRaceUI.GetRecoveredAvatarFrameBounds(i,false,0f).y);
+        }
 
         for (int animalId = 1; animalId <= AnimalCatalog.Count; animalId++)
         {
@@ -306,10 +318,10 @@ public sealed class VisualV32Tests
     [Test]
     public void SelectedAvatarFrameAlternatesBetweenRecoveredTopAndBottomRows()
     {
-        Rect white = new Rect(0f, 97f / 200f,
-            107f / 640f, -97f / 200f);
-        Rect colored = new Rect(0f, 194f / 200f,
-            107f / 640f, -97f / 200f);
+        Rect white = new Rect(0f, 99f / 204f,
+            107f / 640f, -97f / 204f);
+        Rect colored = new Rect(0f, 198f / 204f,
+            107f / 640f, -97f / 204f);
         Assert.AreEqual(white,
             AnimalRaceUI.GetRecoveredAvatarFrameUv(0, true, 0f));
         Assert.AreEqual(colored,
@@ -317,34 +329,34 @@ public sealed class VisualV32Tests
         Assert.AreEqual(white,
             AnimalRaceUI.GetRecoveredAvatarFrameUv(0, false, 0.30f));
         Assert.AreEqual(0f, white.y + white.height, 0.0001f);
-        Assert.AreEqual(97f / 200f, colored.y + colored.height, 0.0001f);
+        Assert.AreEqual(101f / 204f, colored.y + colored.height, 0.0001f);
 
         Rect whiteBounds = AnimalRaceUI.GetRecoveredAvatarFrameBounds(0, true, 0f);
         Rect coloredBounds = AnimalRaceUI.GetRecoveredAvatarFrameBounds(0, true, 0.30f);
         Assert.AreEqual(380f, whiteBounds.y);
         Assert.AreEqual(97f, whiteBounds.height);
         Assert.AreEqual(whiteBounds, coloredBounds);
-        Assert.AreEqual(new Rect(534f, 380f, 106f, 97f),
+        Assert.AreEqual(new Rect(531f, 380f, 106f, 97f),
             AnimalRaceUI.GetRecoveredAvatarFrameBounds(5, false, 0.30f));
     }
 
     [Test]
-    public void SelectedAnimalRunsInPlaceOnlyOnTheBettingPage()
+    public void SelectionDoesNotDriveRacerAnimation()
     {
-        Assert.IsTrue(AnimalRaceUI.ShouldAnimateAnimal(DisplayPage.Betting, 4, 4));
+        Assert.IsFalse(AnimalRaceUI.ShouldAnimateAnimal(DisplayPage.Betting, 4, 4));
         Assert.IsFalse(AnimalRaceUI.ShouldAnimateAnimal(DisplayPage.Betting, 4, 3));
         Assert.IsTrue(AnimalRaceUI.ShouldAnimateAnimal(DisplayPage.Race, 4, 3));
         Assert.IsFalse(AnimalRaceUI.ShouldAnimateAnimal(DisplayPage.Idle, 4, 4));
-        Assert.AreEqual(13f * AnimalRaceUI.SelectedRunSpeedScale,
+        Assert.AreEqual(8f,
             AnimalRaceUI.GetAnimalAnimationFrameRate(DisplayPage.Betting, 4, 4), 0.001f);
-        Assert.AreEqual(13f,
-            AnimalRaceUI.GetAnimalAnimationFrameRate(DisplayPage.Race, 4, 4), 0.001f);
         Assert.AreEqual(11f,
+            AnimalRaceUI.GetAnimalAnimationFrameRate(DisplayPage.Race, 4, 4), 0.001f);
+        Assert.AreEqual(8f,
             AnimalRaceUI.GetAnimalAnimationFrameRate(DisplayPage.Betting, 4, 3), 0.001f);
-        Assert.AreEqual(13f * AnimalRaceUI.WinnerRunSpeedScale,
+        Assert.AreEqual(8f,
             AnimalRaceUI.GetAnimalAnimationFrameRate(
                 DisplayPage.Result, 4, 4, true, 4), 0.001f);
-        Assert.AreEqual(13f,
+        Assert.AreEqual(11f,
             AnimalRaceUI.GetAnimalAnimationFrameRate(
                 DisplayPage.Race, 4, 4, false, 4), 0.001f);
     }
@@ -384,7 +396,7 @@ public sealed class VisualV32Tests
         Assert.AreEqual(new Vector2(320f, 205f),
             AnimalRaceUI.GetFinishShutterCenter());
         Assert.AreEqual(1f, AnimalRaceUI.GetFinishShutterOpen01(0f), 0.0001f);
-        Assert.AreEqual(0f,
+        Assert.AreEqual(0.10f,
             AnimalRaceUI.GetFinishShutterOpen01(0.45f), 0.0001f);
         Assert.AreEqual(1f,
             AnimalRaceUI.GetFinishShutterOpen01(0.88f), 0.0001f);
@@ -400,10 +412,10 @@ public sealed class VisualV32Tests
     }
 
     [Test]
-    public void RecoveredRacerContactUsesPaintedNoseInsteadOfTransparentBounds()
+    public void RecoveredRacerContactUsesPaintedFootInsteadOfNose()
     {
-        Assert.AreEqual(84f, AnimalRaceUI.GetRacerVisibleLeadingEdgeOffset(1));
-        Assert.AreEqual(94f, AnimalRaceUI.GetRacerVisibleLeadingEdgeOffset(4));
+        Assert.AreEqual(75.983f, AnimalRaceUI.GetRacerVisibleLeadingEdgeOffset(1));
+        Assert.AreEqual(41.257f, AnimalRaceUI.GetRacerVisibleLeadingEdgeOffset(4));
         Assert.Less(AnimalRaceUI.GetRacerVisibleLeadingEdgeOffset(4),
             AnimalRaceUI.GetRacerBoundsSize(4).x * 0.5f);
     }

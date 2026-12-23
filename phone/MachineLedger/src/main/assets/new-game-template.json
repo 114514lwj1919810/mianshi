@@ -1,0 +1,22 @@
+{
+  "format":"machine-game-rule","schema":1,
+  "game":{"id":"examplegame","name":"新游戏模板示例","decoder":"example-linear-v1"},
+  "rule":{
+    "format":"machine-decoder-rule","schema":1,"id":"example-linear-v1","version":1,
+    "name":"线性公式模板（示例，不能用于实际机台）","unit":"币",
+    "fields":[
+      {"key":"minutes","label":"运行时间（分钟）","scale":0,"min":"0","max":"4294967295"},
+      {"key":"profit","label":"利润（币）","scale":2,"min":"-999999999999","max":"999999999999"},
+      {"key":"count","label":"报账次数","scale":0,"min":"0","max":"4294967294"},
+      {"key":"check","label":"校验码（8位）","scale":0,"min":"0","max":"99999999","digits":8}
+    ],
+    "formula":{"finish":"modulo","digits":8,"modulus":"100000000","branches":[
+      {"constant":"100","terms":[{"field":"number","factor":"1"},{"field":"minutes","factor":"3"},{"field":"profit","factor":"5"},{"field":"count","factor":"7"},{"field":"check","factor":"11"}]}
+    ]},
+    "summary":{"minutes":"minutes","total":"profit","current":"profit","count":"count","check":"check"},
+    "tests":[
+      {"number":"1","values":{"minutes":"0","profit":"0.00","count":"0","check":"00000000"},"code":"00000101"},
+      {"number":"1","values":{"minutes":"10","profit":"-1.00","count":"2","check":"00000003"},"code":"99999678"}
+    ]
+  }
+}

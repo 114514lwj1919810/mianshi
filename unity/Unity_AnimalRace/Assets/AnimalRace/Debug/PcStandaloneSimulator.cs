@@ -4,12 +4,13 @@ using UnityEngine;
 public sealed class PcStandaloneSimulator : MonoBehaviour
 {
     public const uint InitialBettingRound = 0U;
+    private int pcComboWait;
     public const int DefaultRaceSeconds = 15;
     public const int MinimumRaceSeconds = 5;
     public const int MaximumRaceSeconds = 60;
     private const string DurationPreference = "PcRaceDurationSeconds_v1";
     private const string DefaultPcSettingsValues =
-        "15000|3000|10|10|60000|100|9500|24|24|8|6|3|3|9|1|1|3|30|0|1000|1000|1|0|1|9|0|0|0|0|0|0|0|400000|200|2|255|255";
+        "15000|3000|10|10|6000|100|9500|24|24|8|6|3|3|9|1|1|1500|5|4|1000|1000|30|0|1|9|0|0|0|0|0|0|0|400000|500|3|255|255|20|0|0|0|0|0|0";
     [SerializeField] private DisplayStateController displayController;
     [SerializeField] private AnimalRaceAnimationController animationController;
     [SerializeField] private ResultDisplay resultDisplay;
@@ -19,12 +20,21 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
     public Font uiFont;
 
     private readonly int[] bets = new int[AnimalCatalog.Count];
-    private readonly int[] odds = { 24, 15, 10, 6, 3, 3 };
+    private readonly int[] odds = { 24, 24, 8, 6, 3, 3 };
     private uint sequence = 1000U;
+    private int betStep=10;
     private uint round = InitialBettingRound;
     private int credit = 600;
     private int selectedId = 1;
     private int winnerId;
+    private int partnerId;
+    private int pcBonus,lastPcBonus;
+    private int pcBonusMultiplier,pcBonusCeiling,pcLockedTable;
+    private string PcJournal(int intro) {
+        return ",ov=1,oi="+outcomeId+",wm="+ElevenOutcomeTable.Mask(outcomeId)+",pi="+pcLockedTable+
+            ",pv=7,sp=3,aw="+winTotal+",bv=3,bp="+pcBonus+",ba="+(partnerId>0?1:0)+",il="+intro+",bd="+pcBonusCeiling+",bm="+pcBonusMultiplier;
+    }
+    private int outcomeId;
     private int winTotal;
     private uint standbyRound;
     private bool standbyDemoActive;
@@ -34,6 +44,9 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
     private string durationDraft = "15";
     private string pcSettingsValues = DefaultPcSettingsValues;
     private uint pcSettingsRevision = 1U;
+    private uint pcReportRequest,pcReportNonce;
+    private uint pcReportDone;
+    private string pcReportFrame;
     public int RaceDurationSeconds { get { return raceDurationSeconds; } }
     public bool SettingsOpen { get { return settingsOpen; } }
     private Coroutine collectRoutine;
@@ -106,6 +119,7 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
     {
         if (enabled)
         {
+            if(HasCommandLineArgument("-visualWaiting")) { StartCoroutine(CaptureWaiting()); return; }
             if (gameUi != null)
             {
                 if (HasCommandLineArgument("-visualSceneDesert")) gameUi.ForcedSceneIndex = 0;
@@ -120,8 +134,19 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
                 bets[2] = 50;
                 visible = false;
             }
+            Submit("F:s="+NextSequence()+",p=BETTING,r="+round+",c="+credit+",t="+TotalBet()+",i="+selectedId+
+                ",b="+Join(bets)+",o="+Join(odds)+",w=0,p2=0,j=0,wt=0,wr=0,l=0,rs=0,es=0,cs=0,ca=0,pp=0,f=0,pt=0,pd=0,rt=0,et=0,ct=0");
             ShowBetting();
             InitializePcSettingsDevice();
+            if (HasCommandLineArgument("-visualWinRecovery"))
+            {
+                StartCoroutine(CaptureWinRecovery());
+            }
+            if(HasCommandLineArgument("-visualLinkedCollect")) StartCoroutine(CaptureLinkedCollect());
+            if (HasCommandLineArgument("-visualJackpot")) StartCoroutine(CaptureJackpot());
+            if (HasCommandLineArgument("-visualCabinetFeedback")) StartCoroutine(CaptureCabinetFeedback());
+            if (HasCommandLineArgument("-visualLinkedDetails")) StartCoroutine(CaptureLinkedDetails());
+            if (HasCommandLineArgument("-visualBetPrompt")) StartCoroutine(CaptureBetPrompt());
             if (HasCommandLineArgument("-visualPhotoReference"))
             {
                 gameUi.PhotoReferencePreview = true;
@@ -150,6 +175,149 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         }
     }
 
+    private IEnumerator CaptureBetPrompt()
+    {
+        yield return new WaitForSecondsRealtime(.8f);
+        string path=GetCommandLineValue("-visualCapturePath=");
+        Submit("UI:BET_REQUIRED");
+        yield return new WaitForSecondsRealtime(.2f);
+        if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path);
+        yield return new WaitForSecondsRealtime(1.4f);
+        if(displayController.BetRequiredVisible) Debug.LogError("BET_PROMPT_EXPIRED_TEST_FAILED");
+        else Debug.Log("BET_PROMPT_1_5S_TEST_PASSED");
+        if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path.Replace(".png","_expired.png"));
+        if(HasCommandLineArgument("-visualCaptureQuit")) Application.Quit();
+    }
+
+    private IEnumerator CaptureLinkedDetails()
+    {
+        yield return new WaitForSecondsRealtime(.8f);
+        string path=GetCommandLineValue("-visualCapturePath=");
+        string n="N:v=1,mode=1,id=1,connected=1,conflict=0,phase=1,round=22,left=9500,seed=12345,members=1,duration=15000";
+        foreach(int count in new[]{26,9,8}) {
+            Submit(n.Replace("left=9500","left="+(count*1000-100)));
+            yield return new WaitForSecondsRealtime(.05f);
+            if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path.Replace(".png","_"+count+".png"));
+        }
+        Submit(n.Replace("phase=1","phase=2").Replace("left=9500","left=0"));
+        yield return null;
+        if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path.Replace(".png","_no_ready.png"));
+        Submit(n.Replace("phase=1","phase=5").Replace("left=9500","left=9000"));
+        Submit("SHOW_WIN_READY:seq="+NextSequence()+",round=22,win=0,credit=600");
+        yield return null;
+        if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path.Replace(".png","_collect_no_countdown.png"));
+        Submit(n.Replace("phase=1","phase=4").Replace("left=9500","left=0"));
+        Submit("SHOW_RACE:seq="+NextSequence()+",round=22,winner=4,partner=0,jackpot=0,duration_ms=15000,bets=10|10|10|10|10|10,odds=24|24|8|6|3|3");
+        yield return null;
+        animationController.RaceCompleted-=HandleRaceCompleted;
+        animationController.VisualPreviewProgress=1;
+        animationController.Evaluate(1); animationController.TryFinishWhenWinnerCrosses();
+        typeof(AnimalRaceAnimationController).GetField("finishHoldStartedAt",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).SetValue(animationController,Time.unscaledTime-.43f);
+        yield return null;
+        if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path.Replace(".png","_hexagon.png"),0f);
+        if(HasCommandLineArgument("-visualCaptureQuit")) Application.Quit();
+    }
+
+    private IEnumerator CaptureWaiting()
+    {
+        yield return new WaitForSecondsRealtime(.8f);
+        string path=GetCommandLineValue("-visualCapturePath=");
+        if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path,.1f);
+        if(HasCommandLineArgument("-visualCaptureQuit")) Application.Quit();
+    }
+    private IEnumerator CaptureJackpot()
+    {
+        yield return new WaitForSecondsRealtime(.8f);
+        for(int i=0;i<6;i++) bets[i]=10;
+        Submit("UI:RECOVERY=0"); StartRace();
+        string path=GetCommandLineValue("-visualCapturePath=");
+        float previous=0; float[] moments={.5f,JackpotPresentation.FollowersStart-.1f,JackpotPresentation.FollowersStart+.2f,
+            JackpotPresentation.LionExit+.1f,JackpotPresentation.LionReturn-.1f,JackpotPresentation.LionReturn+.4f,JackpotPresentation.FollowersReturn+.4f,JackpotPresentation.IntroSeconds+.4f};
+        for(int i=0;i<moments.Length;i++) {
+            yield return new WaitForSecondsRealtime(moments[i]-previous);previous=moments[i];
+            if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path.Replace(".png","_intro"+i+".png"),0);
+        }
+        animationController.Evaluate(1f); animationController.TryFinishWhenWinnerCrosses();
+        float[] resultMoments={.3f,1.4f,2.8f,3.5f,4.6f}; previous=0;
+        yield return new WaitForSecondsRealtime(1.7f);
+        for(int i=0;i<resultMoments.Length;i++) {
+            yield return new WaitForSecondsRealtime(resultMoments[i]-previous);previous=resultMoments[i];
+            if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path.Replace(".png","_result"+i+".png"),0);
+            Debug.Log("JACKPOT_PREVIEW win="+displayController.VisualResultWin+" bonus="+displayController.VisualBonusDigits);
+        }
+        if(HasCommandLineArgument("-visualCaptureQuit")) Application.Quit();
+    }
+    private IEnumerator CaptureCabinetFeedback()
+    {
+        yield return new WaitForSecondsRealtime(.8f);
+        string path=GetCommandLineValue("-visualCapturePath=");
+        credit=70; selectedId=4; System.Array.Clear(bets,0,bets.Length); ShowBetting();
+        yield return CaptureVisualFrame(path.Replace(".png","_wave_top.png"),.1f);
+        yield return CaptureVisualFrame(path.Replace(".png","_wave_next.png"),AnimalRaceUI.FundedIdleStepSeconds);
+        selectedId=6; ShowBetting();
+        yield return CaptureVisualFrame(path.Replace(".png","_selection_independent.png"),.1f);
+        selectedId=3; bets[2]=10; credit=60; ShowBetting();
+        while((Mathf.FloorToInt(displayController.PresentationTime*4f)&1)!=0) yield return null;
+        yield return CaptureVisualFrame(path.Replace(".png","_bet_blue.png"),0);
+        while((Mathf.FloorToInt(displayController.PresentationTime*4f)&1)==0) yield return null;
+        yield return CaptureVisualFrame(path.Replace(".png","_bet_green.png"),0);
+        Submit("SHOW_RESULT:seq="+NextSequence()+",round=77,result=WIN,winner=3,odds=8,win_total=80,win_remaining=80,credit=60,duration_ms=3000");
+        Submit("SHOW_WIN_READY:seq="+NextSequence()+",round=77,win=80,credit=60");
+        while((Mathf.FloorToInt(displayController.PresentationTime*4f)&1)!=0) yield return null;
+        yield return CaptureVisualFrame(path.Replace(".png","_win_blue.png"),0);
+        while((Mathf.FloorToInt(displayController.PresentationTime*4f)&1)==0) yield return null;
+        yield return CaptureVisualFrame(path.Replace(".png","_win_red.png"),0);
+        if(HasCommandLineArgument("-visualCaptureQuit")) Application.Quit();
+    }
+    private IEnumerator CaptureLinkedCollect()
+    {
+        yield return new WaitForSecondsRealtime(.8f);
+        for(int i=0;i<6;i++) bets[i]=10;
+        Submit("UI:RECOVERY=0");
+        string n="N:v=1,mode=1,id=1,connected=1,conflict=0,phase=4,round=22,left=0,seed=12345,members=1,duration=15000";
+        Submit(n);
+        if(HasCommandLineArgument("-visualDoubleFinish")) {
+            int other; if(!int.TryParse(GetCommandLineValue("-visualPartner="),out other)) other=2;
+            partnerId=Mathf.Clamp(other,2,6); winnerId=1; outcomeId=partnerId+4;
+            round=GetNextRaceRound(round); winTotal=10*(odds[0]+odds[partnerId-1]);
+            Submit("SHOW_RACE:seq="+NextSequence()+",round="+round+",winner=1,partner="+partnerId+
+                ",jackpot=1,duration_ms=15000,bets="+Join(bets)+",odds="+Join(odds));
+        } else StartRace();
+        yield return null;
+        animationController.VisualPreviewProgress=1f;
+        animationController.Evaluate(1f); animationController.TryFinishWhenWinnerCrosses();
+        yield return new WaitForSecondsRealtime(4f);
+        Submit(n.Replace("phase=4","phase=5").Replace("left=0","left=5000"));
+        string path=GetCommandLineValue("-visualCapturePath=");
+        yield return new WaitForSecondsRealtime(.1f);
+        if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path);
+        yield return new WaitForSecondsRealtime(.25f);
+        if(!string.IsNullOrEmpty(path)) yield return CaptureVisualFrame(path.Replace(".png","_motion.png"));
+        if(HasCommandLineArgument("-visualCaptureQuit")) Application.Quit();
+    }
+
+    private IEnumerator CaptureWinRecovery()
+    {
+        yield return new WaitForSecondsRealtime(0.8f);
+        int id=6; int parsed;
+        if(int.TryParse(GetCommandLineValue("-visualWinner="),out parsed)) id=Mathf.Clamp(parsed,1,6);
+        bool paired=HasCommandLineArgument("-visualDoubleWin");
+        Submit("UI:RECOVERY=1");
+        if(paired) id=1;
+        Submit("F:s="+NextSequence()+",p=WIN_WAIT_START,r=77,c=1880,t=100,i=1,"+
+            "b=10|10|10|10|10|10,o=24|24|8|6|3|3,w="+id+",p2="+(paired?2:0)+",j="+(paired?1:0)+
+            ",wt=2000,wr=2000,l=0,rs=900,es=901,cs=0,ca=0,pp=0,f=0,pt=0,pd=0,rt=1,et=1,ct=0");
+        yield return new WaitForSecondsRealtime(0.5f);
+        string path=GetCommandLineValue("-visualCapturePath=");
+        if(!string.IsNullOrEmpty(path)) {
+            yield return CaptureVisualFrame(path);
+            yield return new WaitForSecondsRealtime(0.25f);
+            yield return CaptureVisualFrame(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path),
+                System.IO.Path.GetFileNameWithoutExtension(path)+"_motion.png"));
+        }
+        if(HasCommandLineArgument("-visualCaptureQuit")) Application.Quit();
+    }
+
     private IEnumerator BeginStandbyDemo()
     {
         yield return new WaitForSecondsRealtime(0.8f);
@@ -166,7 +334,9 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         standbyDemoActive = true;
         standbyRound++;
         if (standbyRound == 0U) standbyRound = 1U;
-        winnerId = Random.Range(1, AnimalCatalog.Count + 1);
+        int draw = Random.Range(0, 21);
+        winnerId = 1;
+        while (draw >= winnerId) { draw -= winnerId; winnerId++; }
         winTotal = 0;
         Submit("SHOW_RACE:seq=" + NextSequence() +
                ",round=" + standbyRound +
@@ -258,6 +428,12 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
             yield return CaptureVisualFrame(System.IO.Path.Combine(directory, stem + "_10_password.png"));
             settingsDisplay.OpenSystemSettingsPreview();
             yield return CaptureVisualFrame(System.IO.Path.Combine(directory, stem + "_11_system_settings.png"));
+            settingsDisplay.OpenPrizePreview();
+            yield return CaptureVisualFrame(System.IO.Path.Combine(directory,stem+"_12_prize.png"));
+            settingsDisplay.OpenProbabilityPreview(0);
+            yield return CaptureVisualFrame(System.IO.Path.Combine(directory,stem+"_13_weights.png"));
+            settingsDisplay.OpenProbabilityPreview(1);
+            yield return CaptureVisualFrame(System.IO.Path.Combine(directory,stem+"_14_rtp.png"));
             if (HasCommandLineArgument("-visualCaptureQuit")) Application.Quit();
             yield break;
         }
@@ -312,9 +488,9 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         if (HasCommandLineArgument("-visualCaptureQuit")) Application.Quit();
     }
 
-    private static IEnumerator CaptureVisualFrame(string path)
+    private static IEnumerator CaptureVisualFrame(string path,float delay=.6f)
     {
-        yield return new WaitForSecondsRealtime(0.6f);
+        yield return new WaitForSecondsRealtime(delay);
         yield return new WaitForEndOfFrame();
         var screenshot = new Texture2D(Screen.width, Screen.height, TextureFormat.RGB24, false);
         screenshot.ReadPixels(new Rect(0, 0, Screen.width, Screen.height), 0, 0);
@@ -378,10 +554,13 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
             return;
         }
         if (Input.GetKeyDown(KeyCode.Tab)) visible = !visible;
-        if (Input.GetKeyDown(KeyCode.Q) || Input.GetKeyDown(KeyCode.LeftArrow)) SelectPrevious();
-        if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.RightArrow)) SelectNext();
+        if (Input.GetKeyDown(KeyCode.Q) || Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.LeftArrow)) SelectPrevious();
+        if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.RightArrow)) SelectNext();
         if (Input.GetKeyDown(KeyCode.C)) AddCredit();
-        if (Input.GetKeyDown(KeyCode.B) || Input.GetKeyDown(KeyCode.DownArrow)) PlaceBet();
+        if (Input.GetKeyDown(KeyCode.B)) PlaceBet();
+        if(Input.GetKeyDown(KeyCode.X) && CanEditBet() && credit>=100) { credit-=100; ShowBetting(); }
+        if(Input.GetKeyDown(KeyCode.Backspace) && CanEditBet()) { credit+=TotalBet(); System.Array.Clear(bets,0,bets.Length); ShowBetting(); }
+        if(Input.GetKeyDown(KeyCode.V) && CanEditBet()) { int[] steps={1,10,50}; betStep=steps[(System.Array.IndexOf(steps,betStep)+1)%3]; ShowBetting(); }
         if (Input.GetKeyDown(KeyCode.T)) NextScene();
         if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return)) StartOrCollect();
     }
@@ -450,9 +629,9 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
 
     public void PlaceBet()
     {
-        if (!CanEditBet() || credit < 10) return;
-        credit -= 10;
-        bets[selectedId - 1] += 10;
+        if (!CanEditBet() || credit<betStep || bets[selectedId-1]+betStep>1000) return;
+        credit -= betStep;
+        bets[selectedId - 1] += betStep;
         ShowBetting();
     }
 
@@ -494,14 +673,30 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         if (TotalBet() <= 0) return;
         standbyDemoActive = false;
         round = GetNextRaceRound(round);
-        winnerId = Random.Range(1, AnimalCatalog.Count + 1);
+        InitializePcSettingsDevice();
+        ElevenOutcomeTable table;
+        if(!displayController.Machine.Tables.TryGetValue(displayController.Machine.CurrentTableId,out table)) return;
+        pcLockedTable=table.Id;
+        System.Array.Copy(table.ProfileOdds,odds,6);
+        if(Random.Range(0,1000000)<ElevenOutcomeTable.ComboPpm(pcComboWait)) outcomeId=6+Random.Range(0,5);
+        else {
+            int ticket=Random.Range(0,1000000-5*(int)table.Weights[6]); outcomeId=0;
+            for(int i=0;i<6;i++) { if(ticket<table.Weights[i]) { outcomeId=i; break; } ticket-=(int)table.Weights[i]; }
+        }
+        if(HasCommandLineArgument("-visualJackpot")) outcomeId=8;
+        pcComboWait=outcomeId>=6?0:Mathf.Min(64,pcComboWait+1);
+        winnerId=outcomeId<6?outcomeId+1:1; partnerId=outcomeId>=6?outcomeId-4:0;
         if (!string.IsNullOrEmpty(GetCommandLineValue("-visualObstacleProgress="))) winnerId = 1;
-        winTotal = bets[winnerId - 1] * odds[winnerId - 1];
+        winTotal = bets[winnerId - 1] * odds[winnerId - 1]+(partnerId>0?bets[partnerId-1]*odds[partnerId-1]:0);
+        pcBonusMultiplier=partnerId>0 && bets[0]>0?Random.Range(0,17):0;
+        pcBonus=partnerId>0?bets[0]*pcBonusMultiplier:0;
+        pcBonusCeiling=((bets[0]*16+Random.Range(1,6)*100+99)/100)*100;
+        if(pcBonus>0) lastPcBonus=pcBonus; winTotal+=pcBonus;
         Submit("SHOW_RACE:seq=" + NextSequence() +
                ",round=" + round +
                ",winner=" + winnerId +
-               ",duration_ms=" + (raceDurationSeconds * 1000) + ",bets=" + Join(bets) +
-               ",odds=" + Join(odds));
+               ",partner="+partnerId+",jackpot="+(partnerId>0?1:0)+",duration_ms=" + (raceDurationSeconds * 1000) + ",bets=" + Join(bets) +
+               ",odds=" + Join(odds)+PcJournal(partnerId>0?15024:0));
     }
 
     private void HandleRaceCompleted()
@@ -520,12 +715,12 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         Submit("SHOW_RESULT:seq=" + NextSequence() +
                ",round=" + round +
                ",result=" + (winTotal > 0 ? "WIN" : "LOSE") +
-               ",winner=" + winnerId +
+               ",winner=" + winnerId + ",partner="+partnerId+",jackpot="+(partnerId>0?1:0)+
                ",odds=" + odds[winnerId - 1] +
                ",win_total=" + winTotal +
                ",win_remaining=" + winTotal +
                ",credit=" + credit +
-               ",duration_ms=3000");
+               ",duration_ms=3000"+PcJournal(0));
     }
 
     private void HandleResultCompleted()
@@ -586,6 +781,12 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         winnerId = 0;
         winTotal = 0;
         for (int index = 0; index < bets.Length; index++) bets[index] = 0;
+        int[] parameters;
+        if(TryParsePcSettings(pcSettingsValues,out parameters) && parameters[18]==0) {
+            OddsProfiles.Apply(parameters,Random.Range(1,7)); parameters[18]=0;
+            pcSettingsValues=string.Join("|",parameters); PublishPcSettings();
+            System.Array.Copy(parameters,7,odds,0,6);
+        }
         if (gameUi != null) gameUi.ForcedSceneIndex = -1;
         ShowBetting();
     }
@@ -610,7 +811,7 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
                ",total_bet=" + TotalBet() +
                ",selected=" + selectedId +
                ",bets=" + Join(bets) +
-               ",odds=" + Join(odds));
+               ",odds=" + Join(odds)+",bs="+betStep);
     }
 
     private void Submit(string line)
@@ -629,10 +830,13 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         if (displayController == null) return;
         MachineSettingsClient machine = displayController.Machine;
         if (!machine.HasSettings)
-            machine.Process("SETTINGS_SNAPSHOT:schema=1,rev=" + pcSettingsRevision +
+            machine.Process("SETTINGS_SNAPSHOT:schema=8,rev=" + pcSettingsRevision +
                 ",storage=1,values=" + pcSettingsValues);
-        if (!machine.HasAccount)
+        if (!machine.HasAccount) {
             machine.Process("A:v=1,d=0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0|0");
+            machine.Process("G:v=1,r=0,k=0,c=0|0,p=0|0,d=0|0|0|0|0");
+        }
+        if(machine.HasSettings) machine.Process(OddsSimulatorTables.Frame(machine.CurrentTableId));
         machine.Send = HandlePcMachineCommand;
     }
 
@@ -643,7 +847,26 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         string status = "OK";
         bool publishSettings = false;
 
-        if (line.StartsWith("SERVICE_ENTER:", System.StringComparison.Ordinal))
+        if(line.StartsWith("REPORT_GET:",System.StringComparison.Ordinal)) {
+            StartCoroutine(PublishPcReport(request)); return true;
+        }
+        if(line.StartsWith("REPORT_CODE:",System.StringComparison.Ordinal)) {
+            var p=displayController.Machine.Report;
+            if(p==null || ReadUnsignedField(line,"q",0)!=pcReportRequest) status="REPORT_EXPIRED";
+            else if(request!=pcReportDone) {
+                decimal value=37m*p.Minutes+17m*decimal.Parse(p.Number)+29m*p.Total*100m+13m*p.Current*100m+
+                    97m*p.Count+7m*p.Check+31415926m;
+                uint expected=(uint)((value%100000000m+100000000m)%100000000m);
+                if(ReadUnsignedField(line,"value",uint.MaxValue)!=expected) status="INVALID_CODE";
+                else {
+                    var account=displayController.Machine.Account;
+                    decimal count=account.ContainsKey("reports")?account["reports"]:0;
+                    if(count!=p.Count) status="REPORT_EXPIRED";
+                    else {account["reports"]=count+1;account["profit_current"]=0;account["profit_prior"]=p.Total;pcReportDone=request;}
+                }
+            }
+        }
+        else if (line.StartsWith("SERVICE_ENTER:", System.StringComparison.Ordinal))
             displayController.Machine.Process("SERVICE_STATE:open=1");
         else if (line.StartsWith("SERVICE_EXIT:", System.StringComparison.Ordinal))
             displayController.Machine.Process("SERVICE_STATE:open=0");
@@ -658,7 +881,10 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         {
             string values = ReadTextField(line, "values");
             int[] parsed;
-            if (!TryParsePcSettings(values, out parsed)) status = "INVALID_VALUE";
+            if(ReadUnsignedField(line,"schema",0)!=8) status="INVALID_VALUE";
+            else if(ReadUnsignedField(line,"base_rev",0)!=pcSettingsRevision) status="CONFLICT";
+            else if(TotalBet()!=0) status="BUSY";
+            else if (!TryParsePcSettings(values, out parsed)) status = "INVALID_VALUE";
             else
             {
                 pcSettingsValues = values;
@@ -667,6 +893,7 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
                 publishSettings = true;
                 raceDurationSeconds = Mathf.Clamp(parsed[0] / 1000,
                     MinimumRaceSeconds, MaximumRaceSeconds);
+                for (int i = 0; i < odds.Length; i++) odds[i] = parsed[7 + i];
             }
         }
         else if (line.StartsWith("SETTINGS_GET", System.StringComparison.Ordinal))
@@ -692,6 +919,21 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         }
         displayController.Machine.Send = HandlePcMachineCommand;
     }
+    private IEnumerator PublishPcReport(uint request)
+    {
+        yield return null;
+        if(request!=pcReportRequest) {
+            pcReportRequest=request;
+            pcReportNonce=(pcReportNonce+(uint)Random.Range(1,100000000))%100000000U;
+            decimal all,current,count;
+            displayController.Machine.Account.TryGetValue("profit_total",out all);
+            displayController.Machine.Account.TryGetValue("profit_current",out current);
+            displayController.Machine.Account.TryGetValue("reports",out count);
+            pcReportFrame="P:v=2,alg=2,q="+request+",m="+displayController.Machine.Values[22]+",t="+(uint)(Time.realtimeSinceStartup/60f)+
+                ",id=143001,a="+(long)decimal.Round(all*100m)+",c="+(long)decimal.Round(current*100m)+",n="+(uint)count+",k="+pcReportNonce.ToString("D8");
+        }
+        displayController.Machine.Process(pcReportFrame);
+    }
 
     private IEnumerator PublishPcSettingsNextFrame()
     {
@@ -701,8 +943,10 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
 
     private void PublishPcSettings()
     {
-        displayController.Machine.Process("SETTINGS_SNAPSHOT:schema=1,rev=" +
+        displayController.Machine.Process("FW:v=1,gd=12070001");
+        displayController.Machine.Process("SETTINGS_SNAPSHOT:schema=8,rev=" +
             pcSettingsRevision + ",storage=1,values=" + pcSettingsValues);
+        displayController.Machine.Process(OddsSimulatorTables.Frame(displayController.Machine.CurrentTableId));
         displayController.Machine.Send = HandlePcMachineCommand;
     }
 
@@ -800,7 +1044,7 @@ public sealed class PcStandaloneSimulator : MonoBehaviour
         if (GUILayout.Button("下一只", buttonStyle)) SelectNext();
         GUILayout.EndHorizontal();
         GUILayout.BeginHorizontal();
-        if (GUILayout.Button("下注 10", buttonStyle)) PlaceBet();
+        if (GUILayout.Button("下注 "+betStep, buttonStyle)) PlaceBet();
         if (GUILayout.Button("开始 / 收分", buttonStyle)) StartOrCollect();
         GUILayout.EndHorizontal();
         GUI.enabled = CanEditBet();

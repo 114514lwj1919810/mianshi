@@ -39,9 +39,9 @@
 ;   <o> Stack Size (in Bytes) <0x0-0xFFFFFFFF:8>
 ; </h>
 
-; AppMain_Poll reaches about 1.8 KiB in the IAP link report. Reserve 4 KiB so
-; exception entry and nested calls cannot overflow the main stack.
-Stack_Size      EQU     0x00001000
+; The management/storage call chain exceeds 6 KiB before interrupt frames.
+; Keep room for audio/serial interrupt nesting and library call overhead.
+Stack_Size      EQU     0x00004000
 
                 AREA    STACK, NOINIT, READWRITE, ALIGN=3
 Stack_Mem       SPACE   Stack_Size

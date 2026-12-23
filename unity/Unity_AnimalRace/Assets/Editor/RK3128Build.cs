@@ -16,10 +16,12 @@ public static class RK3128Build
     private const string AarPath = "Assets/Plugins/Android/serialplugin-release.aar";
     private const string KotlinStdlibPath = "Assets/Plugins/Android/kotlin-stdlib-2.2.10.jar";
     private const string AndroidSdkPath = "E:/android/SdkUnity2018";
-    private const string JdkPath = "E:/unity/2018.4.36f1/Editor/Data/PlaybackEngines/AndroidPlayer/OpenJDK";
-    private const string KeystorePath = "E:/unity/project/Unity_AnimalRace/RK3128UnityTest.jks";
-    private const string KeystorePassword = "android";
-    private const string KeyAlias = "rk3128debug";
+    private static readonly string JdkPath = Directory.Exists("C:/Program Files/Java/jdk-1.8")
+        ? "C:/Program Files/Java/jdk-1.8"
+        : "E:/unity/2018.4.36f1/Editor/Data/PlaybackEngines/AndroidPlayer/OpenJDK";
+    private static readonly string KeystorePath = System.Environment.GetEnvironmentVariable("ANIMALRACE_KEYSTORE") ?? "";
+    private static readonly string KeystorePassword = System.Environment.GetEnvironmentVariable("ANIMALRACE_KEYSTORE_PASSWORD") ?? "";
+    private static readonly string KeyAlias = System.Environment.GetEnvironmentVariable("ANIMALRACE_KEY_ALIAS") ?? "";
 
     private static readonly string[] AnimalNames =
     {
@@ -163,7 +165,7 @@ public static class RK3128Build
         gameUi.scoreFont = LoadRequired<Font>("Assets/Fonts/arialbd.ttf");
         gameUi.originalBetDigits = LoadProcessed("ui_bet_digits");
         gameUi.originalPlaqueDigits = LoadProcessed("ui_plaque_digits");
-        gameUi.originalHistoryPanel = LoadProcessed("ui_history_panel");
+        gameUi.originalHistoryPanel = LoadRequired<Texture2D>(OriginalSourceRoot+"/ui_history_panel.png");
         gameUi.animalRunSheets = LoadRecoveredAnimals("run");
         gameUi.animalIdleSheets = LoadRecoveredAnimals("idle");
         gameUi.animalObstacleSheets = LoadRecoveredAnimals("actions");
@@ -201,6 +203,7 @@ public static class RK3128Build
         gameUi.originalSmallPlaque = LoadProcessed("ui_small_plaque");
         gameUi.originalFinishLine = LoadProcessed("ui_finish_line");
         gameUi.originalFinishRanks = LoadProcessed("ui_finish_ranks");
+        gameUi.originalWinnerFrame = LoadProcessed("ui_winner_frame");
         gameUi.DisplayController = displayController;
         gameUi.AnimationController = animationController;
         gameUi.ResultOverlay = resultDisplay;

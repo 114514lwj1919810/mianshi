@@ -34,7 +34,7 @@ public sealed class DisplaySnapshot
         SelectedId = selectedId;
         WinnerId = winnerId;
         Bets = bets == null ? new int[AnimalCatalog.Count] : (int[])bets.Clone();
-        Odds = odds == null ? new[] { 24, 24, 8, 6, 3, 3 } : (int[])odds.Clone();
+        Odds = odds == null ? new[] { 6, 5, 4, 3, 2, 1 } : (int[])odds.Clone();
         CollectActive = collectActive;
         CollectRemainingMilliseconds = collectRemainingMilliseconds;
         FaultCode = faultCode;

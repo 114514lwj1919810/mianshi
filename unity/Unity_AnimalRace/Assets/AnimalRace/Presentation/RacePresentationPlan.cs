@@ -5,17 +5,19 @@ public enum RaceWinStory { EarlyLead, Chase, FastObstacle, MidRaceSurge, CleanJu
 
 public sealed class RacePresentationRequest
 {
-    public readonly int WinnerId, SceneIndex;
+    public readonly int WinnerId, PartnerId, SceneIndex;
     public readonly float MotionSeconds;
     public readonly uint Seed;
 
-    public RacePresentationRequest(int winnerId, int sceneIndex, float motionSeconds, uint seed)
+    public RacePresentationRequest(int winnerId, int sceneIndex, float motionSeconds, uint seed, int partnerId = 0)
     {
         if (winnerId < 1 || winnerId > 6) throw new ArgumentOutOfRangeException("winnerId");
+        if (partnerId != 0 && (partnerId < 1 || partnerId > 6 || partnerId == winnerId))
+            throw new ArgumentOutOfRangeException("partnerId");
         if (sceneIndex < -1 || sceneIndex > 2) throw new ArgumentOutOfRangeException("sceneIndex");
         if (float.IsNaN(motionSeconds) || float.IsInfinity(motionSeconds) || motionSeconds < 0.25f)
             throw new ArgumentOutOfRangeException("motionSeconds");
-        WinnerId = winnerId; SceneIndex = sceneIndex; MotionSeconds = motionSeconds; Seed = seed;
+        WinnerId = winnerId; PartnerId = partnerId; SceneIndex = sceneIndex; MotionSeconds = motionSeconds; Seed = seed;
     }
 }
 
@@ -70,8 +72,8 @@ public sealed class RacePresentationPlan
                 LaunchRampFraction = Range(random, 0.10f, 0.16f),
                 LaunchSpeedFactor = Range(random, 0.42f, 0.50f)
             };
-            if (id == request.WinnerId) ApplyStory(profile, Story);
-            float finish = RaceCourseGeometry.ToWorldX(GetFinishPosition(id, request.WinnerId, request.Seed, 0));
+            if (id == request.WinnerId || id == request.PartnerId) ApplyStory(profile, Story);
+            float finish = RaceCourseGeometry.ToWorldX(GetFinishPosition(id, request.WinnerId, request.Seed, 0, request.PartnerId));
             uint motionSeed = unchecked(request.Seed + (uint)attempt * 2654435761U);
             var candidate = new RaceObstacleTimeline(request.MotionSeconds < 5f ? -1 : request.SceneIndex, id, motionSeed, 0,
                 request.MotionSeconds, finish, profile, Course, request.Seed);
@@ -90,7 +92,7 @@ public sealed class RacePresentationPlan
     private bool FitsCamera(RaceObstacleTimeline timeline, int id)
     {
         float halfWidth = RaceCourseLayout.GetHalfWidth(id);
-        float min = halfWidth + 12f;
+        float min = halfWidth;
         // The photographed start position intentionally clips the animals' tails
         // at the right edge. Do not reject every plan at t=0 for that layout.
         float max = Mathf.Max(640f + 20f - halfWidth - 4f,
@@ -135,15 +137,20 @@ public sealed class RacePresentationPlan
 
     public static float GetFinishPosition(int animalId, int winnerId, uint seed, uint round)
     {
+        return GetFinishPosition(animalId, winnerId, seed, round, 0);
+    }
+
+    public static float GetFinishPosition(int animalId, int winnerId, uint seed, uint round, int partnerId)
+    {
         float contact = RaceCourseGeometry.ToPosition01(RaceCourseGeometry.GetFinishContactWorldX(animalId));
-        if (animalId == winnerId) return contact;
+        if (animalId == winnerId || animalId == partnerId) return contact;
         // Keep the five losing racers visibly staggered on the final straight.
         // Their order is seeded per round, so they do not collapse into the
         // same vertical line and the same animal is not always last.
-        int[] losers = new int[5];
+        int[] losers = new int[partnerId == 0 ? 5 : 4];
         int count = 0;
         for (int id = 1; id <= 6; id++)
-            if (id != winnerId) losers[count++] = id;
+            if (id != winnerId && id != partnerId) losers[count++] = id;
         var random = new System.Random(unchecked((int)(seed ^ (round * 2246822519U) ^
             ((uint)winnerId * 3266489917U))));
         for (int i = losers.Length - 1; i > 0; i--)

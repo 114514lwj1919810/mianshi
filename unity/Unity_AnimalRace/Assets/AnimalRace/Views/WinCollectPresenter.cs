@@ -106,6 +106,7 @@ public sealed class WinCollectPresenter : MonoBehaviour
         }
 
         DisplayPage page = displayController.CurrentPage;
+        if(displayController.GameplayPaused) return;
         if (page == DisplayPage.WinReady)
         {
             visualTransferActive = false;
@@ -123,7 +124,7 @@ public sealed class WinCollectPresenter : MonoBehaviour
                 if (!visualTransferActive || previousPage != DisplayPage.WinCollecting)
                 {
                     visualTransferActive = true;
-                    visualTransferStartedAt = Time.unscaledTime;
+                    visualTransferStartedAt = displayController.PresentationTime;
                     int knownWinTotal = Mathf.Max(
                         displayController.WinTotalPoints,
                         displayController.WinPoints);
@@ -143,7 +144,7 @@ public sealed class WinCollectPresenter : MonoBehaviour
                 EvaluateVisualTransfer(
                     visualStartWin,
                     visualStartCredit,
-                    Time.unscaledTime - visualTransferStartedAt,
+                    displayController.PresentationTime - visualTransferStartedAt,
                     out predictedWin,
                     out predictedCredit);
 
@@ -158,7 +159,7 @@ public sealed class WinCollectPresenter : MonoBehaviour
                 DisplayedCredit = displayedCredit;
 
                 if (!displayController.CollectActive &&
-                    Time.unscaledTime - visualTransferStartedAt >=
+                    displayController.PresentationTime - visualTransferStartedAt >=
                     DisplayStateController.GetWinCollectVisualDurationSeconds(
                         visualStartWin))
                 {

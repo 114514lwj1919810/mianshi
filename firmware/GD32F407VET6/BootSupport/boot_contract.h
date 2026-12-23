@@ -19,6 +19,7 @@
 #define BOOT_WRITING 1UL
 #define BOOT_TRIAL 2UL
 #define BOOT_MAX_ATTEMPTS 2UL
+#define BOOT_POST_UPGRADE_PENDING 0x4152434CUL
 /* 持久化状态记录。sequence 用于双副本选新；active/previous/pending 描述切换；
  * size/crc/release 分别绑定两个 App；checksum 覆盖前面的全部字段。 */
 typedef struct {
@@ -42,4 +43,6 @@ int Boot_FlashErase(uint32_t address);
 int Boot_FlashWrite(uint32_t address, const void *data, uint32_t size);
 void BootApp_Confirm(void);
 void BootApp_CheckDeadline(uint32_t now_ms);
+int BootApp_UpgradeFinalizeRequired(void);
+int BootApp_UpgradeFinalizeComplete(void);
 #endif

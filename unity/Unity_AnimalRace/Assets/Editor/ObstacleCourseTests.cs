@@ -122,9 +122,9 @@ public static class ObstacleCourseTests
             Check(Mathf.Abs(barrel.y + barrel.height * (100f / 104f)
                 - RaceObstacleTimeline.GetPropBottom(id)) < 0.001f, "barrel bottom gap");
             Rect odds = AnimalRaceUI.GetRecoveredOddsBounds(id - 1, 24);
-            Check(odds.width == 72f && odds.height == 32f, "odds not double sized");
-            Check(Mathf.Abs(odds.xMax - (id * 640f / 6f - 5f)) < 0.001f, "odds right alignment");
-            Check(odds.yMax == 444f, "odds score-box gap");
+            Check(odds.width == AnimalRaceUI.FormatAnimalOdds(id-1,24,false).Length*16f && odds.height == 19f, "odds uniform glyph size");
+            Check(Mathf.Abs(odds.xMax - (id * 640f / 6f - 6f)) < 0.001f, "odds right alignment");
+            Check(odds.yMax == 449f, "anchored odds moved down three pixels");
         }
         var startPositions = new System.Collections.Generic.HashSet<float>();
         var secondPlaceIds = new System.Collections.Generic.HashSet<int>();

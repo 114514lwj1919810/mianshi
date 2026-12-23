@@ -17,6 +17,7 @@ public static class ProtocolValidation
     public static bool RequiresAck(ProtocolCommand command)
     {
         return command != ProtocolCommand.Hello &&
+               command != ProtocolCommand.ShowBetting &&
                command != ProtocolCommand.Ping &&
                command != ProtocolCommand.Pong;
     }

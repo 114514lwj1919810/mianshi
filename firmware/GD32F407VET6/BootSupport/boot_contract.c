@@ -198,9 +198,30 @@ void BootApp_Confirm(void) {
     if(!Boot_Load(&r) || r.active!=slot) { NVIC_SystemReset(); return; }
     if(r.phase==BOOT_TRIAL && r.pending==slot) {
         r.pending=BOOT_NONE; r.phase=0U; r.attempts=0U;
+        r.reserved[0]=BOOT_POST_UPGRADE_PENDING;
         if(!Boot_Save(&r)) NVIC_SystemReset();
     }
     trial_running=0U; trial_checked=1U;
+#endif
+}
+int BootApp_UpgradeFinalizeRequired(void) {
+#ifdef BOOT_APP_BASE
+    BootRecord r; uint32_t slot=(BOOT_APP_BASE==BOOT_APP_A)?0U:1U;
+    return Boot_Load(&r) && r.active==slot &&
+        ((r.phase==BOOT_TRIAL && r.pending==slot) || r.reserved[0]==BOOT_POST_UPGRADE_PENDING);
+#else
+    return 0;
+#endif
+}
+int BootApp_UpgradeFinalizeComplete(void) {
+#ifdef BOOT_APP_BASE
+    BootRecord r; uint32_t slot=(BOOT_APP_BASE==BOOT_APP_A)?0U:1U;
+    if(!Boot_Load(&r) || r.active!=slot || r.phase!=0U) return 0;
+    if(r.reserved[0]!=BOOT_POST_UPGRADE_PENDING) return 1;
+    r.reserved[0]=0U;
+    return Boot_Save(&r);
+#else
+    return 1;
 #endif
 }
 /**

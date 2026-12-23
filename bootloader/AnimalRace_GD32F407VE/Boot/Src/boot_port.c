@@ -49,7 +49,7 @@ void HAL_Delay(uint32_t ms) { uint32_t t=ticks; while((uint32_t)(ticks-t)<ms) fw
 void boot_port_init(void) {
     rcu_periph_clock_enable(RCU_GPIOA); rcu_periph_clock_enable(RCU_GPIOB);
     rcu_periph_clock_enable(RCU_GPIOC);
-    gpio_bit_reset(GPIOC,GPIO_PIN_13);
+    gpio_bit_set(GPIOC,GPIO_PIN_13);
     gpio_output_options_set(GPIOC,GPIO_OTYPE_PP,GPIO_OSPEED_2MHZ,GPIO_PIN_13);
     gpio_mode_set(GPIOC,GPIO_MODE_OUTPUT,GPIO_PUPD_PULLDOWN,GPIO_PIN_13);
     fwdgt_config(4095U,FWDGT_PSC_DIV256); fwdgt_enable();
@@ -90,7 +90,7 @@ void boot_log(const char *s) {
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
 void boot_led(unsigned count) {
-    while(count--) { gpio_bit_set(GPIOC,GPIO_PIN_13); HAL_Delay(100); gpio_bit_reset(GPIOC,GPIO_PIN_13); HAL_Delay(150); }
+    while(count--) { gpio_bit_reset(GPIOC,GPIO_PIN_13); HAL_Delay(100); gpio_bit_set(GPIOC,GPIO_PIN_13); HAL_Delay(150); }
 }
 /**
  * @brief Bootloader 硬件适配：执行内部处理（对应符号 boot_spi1_shared_bus_idle）。
@@ -98,7 +98,12 @@ void boot_led(unsigned count) {
  * @note 位移及按位与/或用于寄存器、掩码或小端字段拼装，不是逻辑与/或。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
-void boot_spi1_shared_bus_idle(void) { gpio_bit_set(GPIOA,GPIO_PIN_4); }
+void boot_spi1_shared_bus_idle(void) {
+    gpio_bit_set(GPIOE,GPIO_PIN_8);
+    gpio_bit_set(GPIOB,GPIO_PIN_0);
+    gpio_bit_set(GPIOC,GPIO_PIN_3);
+    gpio_bit_reset(GPIOC,GPIO_PIN_4);
+}
 /**
  * @brief Bootloader 硬件适配：初始化（对应符号 boot_spi1_gpio_init）。
  * @调用关系 直接调用者：boot_sd.c:boot_sd_init。
@@ -106,9 +111,14 @@ void boot_spi1_shared_bus_idle(void) { gpio_bit_set(GPIOA,GPIO_PIN_4); }
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
 void boot_spi1_gpio_init(void) {
-    rcu_periph_clock_enable(RCU_SPI0); boot_spi1_shared_bus_idle();
-    gpio_mode_set(GPIOA,GPIO_MODE_OUTPUT,GPIO_PUPD_PULLUP,GPIO_PIN_4);
-    gpio_output_options_set(GPIOA,GPIO_OTYPE_PP,GPIO_OSPEED_50MHZ,GPIO_PIN_4);
+    rcu_periph_clock_enable(RCU_SPI0);
+    rcu_periph_clock_enable(RCU_GPIOB);
+    rcu_periph_clock_enable(RCU_GPIOC);
+    rcu_periph_clock_enable(RCU_GPIOE);
+    boot_spi1_shared_bus_idle();
+    gpio_mode_set(GPIOE,GPIO_MODE_OUTPUT,GPIO_PUPD_PULLUP,GPIO_PIN_8);
+    gpio_mode_set(GPIOB,GPIO_MODE_OUTPUT,GPIO_PUPD_PULLUP,GPIO_PIN_0);
+    gpio_mode_set(GPIOC,GPIO_MODE_OUTPUT,GPIO_PUPD_NONE,GPIO_PIN_3|GPIO_PIN_4);
     gpio_af_set(GPIOA,GPIO_AF_5,GPIO_PIN_5|GPIO_PIN_6|GPIO_PIN_7);
     gpio_mode_set(GPIOA,GPIO_MODE_AF,GPIO_PUPD_PULLUP,GPIO_PIN_5|GPIO_PIN_6|GPIO_PIN_7);
     gpio_output_options_set(GPIOA,GPIO_OTYPE_PP,GPIO_OSPEED_50MHZ,GPIO_PIN_5|GPIO_PIN_6|GPIO_PIN_7);
@@ -170,13 +180,13 @@ void boot_spi1_transfer_buffer(const uint8_t *tx,uint8_t *rx,uint32_t n) {
  * @调用关系 直接调用者：boot_sd.c:boot_sd_send_cmd。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
-void boot_tf_select(void) { gpio_bit_reset(GPIOA,GPIO_PIN_4); }
+void boot_tf_select(void) { gpio_bit_reset(GPIOE,GPIO_PIN_8); }
 /**
  * @brief Bootloader 硬件适配：执行内部处理（对应符号 boot_tf_unselect）。
  * @调用关系 直接调用者：boot_sd.c:boot_sd_send_cmd、boot_sd.c:boot_sd_end_cmd。
  * @note AUTO-DOC：调用关系由本工程源码静态检索生成；硬件向量和函数指针调用需结合工程文件确认。
  */
-void boot_tf_unselect(void) { gpio_bit_set(GPIOA,GPIO_PIN_4); (void)boot_spi1_transfer(0xFF); }
+void boot_tf_unselect(void) { gpio_bit_set(GPIOE,GPIO_PIN_8); (void)boot_spi1_transfer(0xFF); }
 /* Naked tail branch: never use the old C stack after replacing MSP. */
 /**
  * @brief Bootloader 硬件适配：执行内部处理（对应符号 boot_branch）。

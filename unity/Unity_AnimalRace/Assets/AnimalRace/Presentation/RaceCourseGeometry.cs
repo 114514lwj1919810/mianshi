@@ -18,8 +18,8 @@ public static class RaceCourseGeometry
     public const float WorldMaxX = StartWorldX + 200f;
     public const float LaneHeight = 46f;
     public const float GroundFootInset = 4f;
-    // Painted noses, not the bounds of padded sprite cells.
-    private static readonly float[] LeadingEdgeOffsets = { 84f, 86f, 77f, 94f, 98f, 107f };
+    // Front feet measured below the body, excluding the baked ground shadow.
+    private static readonly float[] LeadingEdgeOffsets = { 75.983f, 75f, 52.117f, 41.257f, 69.659f, 63.75f };
 
     public static float GetLaneLowerEdgeY(int animalId)
     {

@@ -1,12 +1,25 @@
 using System;
+using System.Globalization;
 using UnityEngine;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
+[DefaultExecutionOrder(-100)]
 public sealed class AndroidSerialService : MonoBehaviour
 {
     private const string BridgeClassName = "com.example.serialplugin.UnitySerialBridge";
     private const string ReceiverObjectName = "SerialReceiver";
     private const string ErrorQueuePrefix = "\u0001ERROR:";
-    private const int NormalBaudRate = 115200;
+#if UNITY_ANDROID && !UNITY_EDITOR
+    private static readonly string[] SerialPorts = { "/dev/ttyS0", "/dev/ttyS2" };
+    private const float ProbeTimeout = 2.5f;
+    private const float PingInterval = 4f;
+    private const float LinkTimeout = 12f;
+    private readonly GameProtocolParser probeParser = new GameProtocolParser();
+    private int nextPort;
+    private uint session;
+    private string sessionPrefix;
+    private float probeDeadline, nextPingAt, lastPingReplyAt;
+#endif
 
     [SerializeField]
     private SerialDebugPanel debugPanel;
@@ -14,6 +27,7 @@ public sealed class AndroidSerialService : MonoBehaviour
     private AndroidJavaClass serialBridge;
     private MainThreadMessageQueue messageQueue;
     private readonly SerialLineBuffer lineBuffer = new SerialLineBuffer();
+    private float nextReceiveWarning;
 
     public event Action<string> OnLineReceived;
     public event Action<string> OnLineSent;
@@ -64,22 +78,50 @@ public sealed class AndroidSerialService : MonoBehaviour
         }
 
         string queued;
-        while (messageQueue.TryDequeue(out queued))
+        long queuedAt;
+        int processed=0;
+        long started=Stopwatch.GetTimestamp();
+        long budget=Stopwatch.Frequency*3/1000;
+        while (processed<64 && (processed<8 || Stopwatch.GetTimestamp()-started<budget) &&
+               messageQueue.TryDequeue(out queued,out queuedAt))
         {
+            processed++;
             if (queued.StartsWith(ErrorQueuePrefix, StringComparison.Ordinal))
             {
                 HandleSerialFailure(queued.Substring(ErrorQueuePrefix.Length));
                 break;
             }
 
-            lineBuffer.AppendCallbackLine(queued);
-            string line;
-            while (lineBuffer.TryReadLine(out line))
+            double ageMs=(Stopwatch.GetTimestamp()-queuedAt)*1000.0/Stopwatch.Frequency;
+            if(ageMs>=100 && Time.realtimeSinceStartup>=nextReceiveWarning)
             {
-                DispatchLineOnMainThread(line);
+                nextReceiveWarning=Time.realtimeSinceStartup+2f;
+                Debug.LogWarning("UART_RX_QUEUE delay_ms="+ageMs.ToString("F0",CultureInfo.InvariantCulture)+
+                    " remaining="+messageQueue.Count);
+            }
+            if(queued.Length>0 && queued.Length<=lineBuffer.MaximumLineLength &&
+                queued.IndexOf('\r')<0 && queued.IndexOf('\n')<0)
+                DispatchLineOnMainThread(queued);
+            else
+            {
+                lineBuffer.AppendCallbackLine(queued);
+                string line;
+                while (lineBuffer.TryReadLine(out line)) DispatchLineOnMainThread(line);
             }
         }
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (serialBridge == null) return;
+        float now = Time.realtimeSinceStartup;
+        if ((!IsOpen && now >= probeDeadline) ||
+            (IsOpen && now - lastPingReplyAt >= LinkTimeout))
+        {
+            HandleSerialFailure("No GD32 reply on " + ActivePort);
+            OpenSerial();
+        }
+#endif
     }
+
+    public string ActivePort { get; private set; }
 
     public bool OpenSerial()
     {
@@ -97,22 +139,30 @@ public sealed class AndroidSerialService : MonoBehaviour
                 ReceiverObjectName,
                 "OnSerialReceived",
                 "OnSerialError");
-            bool opened = serialBridge.CallStatic<bool>("openSerial");
-            SetConnectionState(opened);
+            serialBridge.CallStatic("checkUsbApkUpdate");
+            ActivePort = SerialPorts[nextPort];
+            nextPort = (nextPort + 1) % SerialPorts.Length;
+            string token = (++session).ToString(CultureInfo.InvariantCulture);
+            sessionPrefix = token + ":";
+            probeDeadline = Time.realtimeSinceStartup + ProbeTimeout;
+            bool opened = serialBridge.CallStatic<bool>("openSerial", ActivePort, token);
 
-            if (!opened)
+            if (!opened || !serialBridge.CallStatic<bool>("sendText",
+                "UNITY_READY:app=" + ProtocolValidation.ApplicationName +
+                ",version=" + ProtocolValidation.ApplicationVersion +
+                ",protocol=" + ProtocolValidation.ProtocolVersion + "\r\n"))
             {
-                AddError("openSerial returned false for /dev/ttyS2 at " + NormalBaudRate);
+                HandleSerialFailure("Probe failed on " + ActivePort);
             }
 
-            return opened;
+            return IsOpen;
         }
         catch (Exception exception)
         {
             SetConnectionState(false);
             AddError("Open exception: " + exception.Message);
             Debug.LogException(exception);
-            DisposeBridge();
+            CloseSerial();
             return false;
         }
 #else
@@ -171,6 +221,11 @@ public sealed class AndroidSerialService : MonoBehaviour
 
     public void OnSerialReceived(string rawLine)
     {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (sessionPrefix == null || rawLine == null ||
+            !rawLine.StartsWith(sessionPrefix, StringComparison.Ordinal)) return;
+        rawLine = rawLine.Substring(sessionPrefix.Length);
+#endif
         if (messageQueue != null)
         {
             messageQueue.Enqueue(rawLine ?? string.Empty);
@@ -179,6 +234,11 @@ public sealed class AndroidSerialService : MonoBehaviour
 
     public void OnSerialError(string message)
     {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if (sessionPrefix == null || message == null ||
+            !message.StartsWith(sessionPrefix, StringComparison.Ordinal)) return;
+        message = message.Substring(sessionPrefix.Length);
+#endif
         if (messageQueue != null)
         {
             messageQueue.Enqueue(ErrorQueuePrefix + (message ?? "Unknown serial error"));
@@ -187,12 +247,36 @@ public sealed class AndroidSerialService : MonoBehaviour
 
     private void DispatchLineOnMainThread(string line)
     {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        if(IsOpen) {
+            ProtocolMessage incoming; string parseError;
+            bool valid=probeParser.TryParse(line,out incoming,out parseError);
+            if(!valid && line.StartsWith("N:",StringComparison.Ordinal)) valid=new NetworkRaceState().Process(line);
+            if(valid) lastPingReplyAt=Time.realtimeSinceStartup;
+        }
+        if (IsOpen && string.Equals(line, "PING_TEST", StringComparison.Ordinal))
+        {
+            lastPingReplyAt = Time.realtimeSinceStartup;
+            return;
+        }
+        if (!IsOpen)
+        {
+            ProtocolMessage message;
+            string error;
+            if (!probeParser.TryParse(line, out message, out error) ||
+                message.Command != ProtocolCommand.FullState) return;
+            lastPingReplyAt = Time.realtimeSinceStartup;
+            nextPingAt = lastPingReplyAt + PingInterval;
+            Debug.Log("AndroidSerialService: GD32 handshake on " + ActivePort);
+            SetConnectionState(true);
+        }
+#endif
         if (debugPanel != null)
         {
             debugPanel.AddRx(line);
         }
 
-        Debug.Log("AndroidSerialService RX: " + line);
+        if(Debug.isDebugBuild) Debug.Log("AndroidSerialService RX: " + line);
         Action<string> handler = OnLineReceived;
         if (handler != null)
         {
@@ -203,6 +287,7 @@ public sealed class AndroidSerialService : MonoBehaviour
     public void CloseSerial()
     {
 #if UNITY_ANDROID && !UNITY_EDITOR
+        sessionPrefix = null;
         if (serialBridge != null)
         {
             try
@@ -218,6 +303,9 @@ public sealed class AndroidSerialService : MonoBehaviour
 #endif
 
         SetConnectionState(false);
+        ActivePort = null;
+        lineBuffer.Clear();
+        if (messageQueue != null) messageQueue.Clear();
         DisposeBridge();
     }
 

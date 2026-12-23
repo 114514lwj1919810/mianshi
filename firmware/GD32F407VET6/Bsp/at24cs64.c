@@ -6,6 +6,7 @@
 #include "board_timer.h"
 #include "board_io.h"
 #include "serial_port.h"
+#include "race_audio.h"
 
 int AT24CS64_ReadBuffer(uint16_t addr,uint8_t *data,uint16_t length)
 {
@@ -14,9 +15,16 @@ int AT24CS64_ReadBuffer(uint16_t addr,uint8_t *data,uint16_t length)
     while(length) {
         n=length>32?32:length; a[0]=(uint8_t)(addr>>8); a[1]=(uint8_t)addr;
         if(I2C0_WriteRead(AT24CS64_ADDR,a,2,data,n)!=I2C_OK) return I2C_ERROR;
-        addr+=n; data+=n; length-=n; BoardIO_Poll(); SerialPort_Poll();
+        addr+=n; data+=n; length-=n; BoardIO_Poll(); SerialPort_Poll(); RaceAudio_Refill();
     }
     return I2C_OK;
+}
+int AT24CS64_WritePageStart(uint16_t addr,const uint8_t *data,uint16_t length)
+{
+    uint8_t page[34];
+    if(!data || !length || length>32U-(addr%32U) || (uint32_t)addr+length>8192U) return I2C_ERROR;
+    page[0]=(uint8_t)(addr>>8); page[1]=(uint8_t)addr; memcpy(page+2,data,length);
+    return I2C0_WriteByte(AT24CS64_ADDR,page,length+2U);
 }
 int AT24CS64_WriteBuffer(uint16_t addr,const uint8_t *data,uint16_t length)
 {
@@ -27,7 +35,7 @@ int AT24CS64_WriteBuffer(uint16_t addr,const uint8_t *data,uint16_t length)
         page[0]=(uint8_t)(addr>>8); page[1]=(uint8_t)addr; memcpy(page+2,data,n);
         if(I2C0_WriteByte(AT24CS64_ADDR,page,n+2)!=I2C_OK) return I2C_ERROR;
         start=BoardTimer_Millis();
-        while((uint32_t)(BoardTimer_Millis()-start)<5) { BoardIO_Poll(); SerialPort_Poll(); }
+        while((uint32_t)(BoardTimer_Millis()-start)<5) { BoardIO_Poll(); SerialPort_Poll(); RaceAudio_Refill(); }
         addr+=n; data+=n; length-=n;
     }
     return I2C_OK;

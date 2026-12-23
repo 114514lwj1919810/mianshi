@@ -29,8 +29,45 @@ public static class ProtocolV31Tests
         TestResultAfterRaceOverIsAppliedImmediately();
         TestWinCollectionFlow();
         TestFullStateRecovery();
+        TestJackpotPresentationState();
         TestStandbyDemoProtocol();
         TestSerialErrorReleasesConnectionForReconnect();
+    }
+
+    private static void TestJackpotPresentationState()
+    {
+        var root = new GameObject("JackpotPresentationTest");
+        try
+        {
+            var display = root.AddComponent<DisplayStateController>();
+            Require(display.ProcessRawLine(
+                "SHOW_RACE:seq=301,round=12,winner=4,partner=6,jackpot=1,duration_ms=15000," +
+                "bets=0|0|0|0|0|0,odds=24|24|8|6|3|3"), "unbet jackpot race rejected");
+            Require(display.IsJackpot && display.WinnerId == 4 && display.PartnerId == 6,
+                "dual-winner jackpot state lost");
+            Require(display.ProcessRawLine(
+                "SHOW_RESULT:seq=302,round=12,result=LOSE,winner=4,partner=6,jackpot=1," +
+                "odds=6,win_total=0,win_remaining=0,credit=0,duration_ms=3000"),
+                "unbet jackpot result rejected");
+            Require(display.CompleteRacePresentation(12), "jackpot result was not released");
+            Require(display.IsJackpot && display.WinTotalPoints == 0,
+                "unbet jackpot incorrectly became a payout");
+            ProtocolMessage parsed;
+            string error;
+            Require(new GameProtocolParser().TryParse(
+                "SHOW_RACE:seq=303,round=13,winner=5,partner=0,jackpot=1,duration_ms=15000," +
+                "bets=0|0|0|0|10|0,odds=24|24|8|6|3|3", out parsed, out error),
+                "single-winner jackpot rejected: " + error);
+            var single = parsed as ShowRaceMessage;
+            Require(single != null && single.IsJackpot && single.WinnerId == 5 && single.PartnerId == 0,
+                "single-winner jackpot state lost");
+            var pair = new RacePresentationRequest(4, -1, 15f, 1U, 6);
+            Require(pair.PartnerId == 6, "arbitrary dual-winner presentation rejected");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(root);
+        }
     }
 
     private static void TestEarlyResultIsDeferred()
