@@ -406,6 +406,7 @@ public sealed partial class SettingsDisplay
         if(Device==null || !Device.HasSettings) status="waiting";
         else if(!Device.StorageReady) status="EEPROM未就绪，无法保存或开始新一局";
         else if(Device.Busy) status="waiting";
+        else if(status=="waiting") status=string.Empty;
         if(!string.IsNullOrEmpty(status)) DrawColored(new Rect(72,369,500,24),status,smallStyle,Color.white);
     }
     private void DrawMaintenanceConfirm()
