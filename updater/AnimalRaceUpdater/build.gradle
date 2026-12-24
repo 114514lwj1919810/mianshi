@@ -1,0 +1,56 @@
+buildscript {
+    repositories {
+        google()
+        jcenter()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:3.4.0'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        jcenter()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.application'
+
+android {
+    compileSdkVersion 26
+    buildToolsVersion '28.0.3'
+
+    defaultConfig {
+        applicationId 'com.example.animalrace.updater'
+        minSdkVersion 19
+        targetSdkVersion 26
+        versionCode 12
+        versionName '12140001'
+    }
+
+    lintOptions { abortOnError false }
+
+    signingConfigs {
+        release {
+            def keystorePath = System.getenv('ANIMALRACE_UPDATER_KEYSTORE')
+            if (keystorePath != null && !keystorePath.isEmpty()) {
+                storeFile file(keystorePath)
+            }
+            storePassword System.getenv('ANIMALRACE_UPDATER_STORE_PASSWORD') ?: ''
+            keyAlias System.getenv('ANIMALRACE_UPDATER_KEY_ALIAS') ?: ''
+            keyPassword System.getenv('ANIMALRACE_UPDATER_KEY_PASSWORD') ?: ''
+        }
+    }
+
+    buildTypes {
+        debug { minifyEnabled false }
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+}
+

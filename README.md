@@ -73,3 +73,6 @@ Bootloader 面向 512 KiB Flash 的 GD32F407VET6，应用 A/B 槽分别位于 `0
 
 最新版 Unity APK：unity/Unity_AnimalRace/release/AnimalRace_Linked_9600_12140010.apk。
 
+
+升级脚本位于 gd32/production-upgrade；TF/IAP 工具位于 gd32/tf-update-tools；安卓独立升级器源码位于 updater/AnimalRaceUpdater。
+
