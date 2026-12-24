@@ -70,3 +70,6 @@ Bootloader 面向 512 KiB Flash 的 GD32F407VET6，应用 A/B 槽分别位于 `0
 - 不提交 Keil `Output`、`Objects`、映射文件和本机用户配置。
 - 不提交 Android 签名文件、密钥库或本机路径配置。
 - Unity 的 `.meta` 文件必须与资源同时提交。
+
+最新版 Unity APK：unity/Unity_AnimalRace/release/AnimalRace_Linked_9600_12140010.apk。
+
