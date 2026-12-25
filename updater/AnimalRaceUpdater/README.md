@@ -26,5 +26,14 @@ certificate as the installed game.
 - `AnimalRaceUpdater.log`: update history beside the APK.
 - Internal log: `/data/data/com.example.animalrace.updater/files/update.log`.
 
-The updater is installed once through ADB. It then handles boot and USB mount
-broadcasts independently from the Unity game.
+After the first ADB install, remove the update card and trigger the updater
+once. It has no launcher icon:
+
+```powershell
+adb shell am broadcast --include-stopped-packages -a com.example.animalrace.updater.FIRST_START -n com.example.animalrace.updater/.UpgradeReceiver
+```
+
+This starts the updater once; it does not change the Android boot policy.
+Allow the updater in the cabinet system's autostart/background launch settings
+where applicable, then reboot without a card and verify that the game opens.
+Do not configure a second autostart entry for the game itself.
