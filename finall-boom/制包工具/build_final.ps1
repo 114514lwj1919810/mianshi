@@ -6,7 +6,8 @@ $project = Join-Path $appRoot 'Projects\MDK-ARM\boom_gd32f407.uvprojx'
 $logDir = Join-Path $appRoot 'Output'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $log = Join-Path $logDir 'build_final_direct.log'
-$process = Start-Process -FilePath 'C:\Keil_v5\UV4\UV4.exe' -ArgumentList @(
+. "$PSScriptRoot\FindKeil.ps1"
+$process = Start-Process -FilePath (Resolve-ProductionKeil) -ArgumentList @(
     '-r', ('"' + $project + '"'), '-j0', '-o', ('"' + $log + '"')
 ) -Wait -PassThru -WindowStyle Hidden
 Get-Content -LiteralPath $log -Encoding Default | Select-Object -Last 15

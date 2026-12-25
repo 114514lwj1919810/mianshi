@@ -80,7 +80,7 @@
           <AfterMake>
             <RunUserProg1>1</RunUserProg1>
             <RunUserProg2>0</RunUserProg2>
-            <UserProg1Name>C:\Keil_v5\ARM\ARMCC\Bin\fromelf.exe --bin --output ..\..\Output\IAP_A\IAP_A.bin ..\..\Output\IAP_A\IAP_A.axf</UserProg1Name>
+            <UserProg1Name>"$J\..\bin\fromelf.exe" --bin --output ..\..\Output\IAP_A\IAP_A.bin ..\..\Output\IAP_A\IAP_A.axf</UserProg1Name>
             <UserProg2Name />
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>
@@ -924,7 +924,7 @@
           <AfterMake>
             <RunUserProg1>1</RunUserProg1>
             <RunUserProg2>0</RunUserProg2>
-            <UserProg1Name>C:\Keil_v5\ARM\ARMCC\Bin\fromelf.exe --bin --output ..\..\Output\IAP_B\IAP_B.bin ..\..\Output\IAP_B\IAP_B.axf</UserProg1Name>
+            <UserProg1Name>"$J\..\bin\fromelf.exe" --bin --output ..\..\Output\IAP_B\IAP_B.bin ..\..\Output\IAP_B\IAP_B.axf</UserProg1Name>
             <UserProg2Name />
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>

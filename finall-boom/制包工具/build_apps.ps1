@@ -7,7 +7,8 @@
 $ErrorActionPreference = 'Stop'
 $finalRoot = Split-Path -Parent $PSScriptRoot
 $appRoot = Join-Path $finalRoot 'game'
-$uv4 = 'C:\Keil_v5\UV4\UV4.exe'
+. "$PSScriptRoot\FindKeil.ps1"
+$uv4 = Resolve-ProductionKeil
 
 if ($Variant -eq 'FUAH') {
     $project = Join-Path $appRoot 'Projects\MDK-ARM\boom_gd32f407_iap.uvprojx'
