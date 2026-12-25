@@ -1,41 +1,27 @@
-# 爆破玩家工程
+# 爆破玩家正式工程
 
-`boomgamer` 分支收录游戏、Bootloader、各板独立测试、屏幕界面和电脑屏幕调试工具。
+本分支仅保留正式游戏、Bootloader、配套屏幕界面、生产升级工具与当前硬件接线资料。
 
-| 目录 | 内容 |
+**空板烧录、量产、后续升级和产物表格：[生产烧录与升级说明](finall-boom/生产烧录与升级说明.md)。**
+
+| 目录／入口 | 用途 |
 |---|---|
-| `finall-boom/game` | 最终新板带屏游戏源码，后续迭代以此为准 |
+| `finall-boom/game` | 最终新板带屏游戏，后续修改以此为准 |
 | `finall-boom/bootloader` | DEV/PROD Bootloader源码及Keil工程 |
-| `finall-boom/Release/最终固件` | 已编译的直烧、FUAH/NO_FUAH A/B及Boot固件 |
-| `finall-boom/screen-test` | 最终配套15图HMI、TFT和屏幕显示代码 |
-| `v1` | 原游戏基准工程 |
-| `screen-test`、`tjc` | 屏幕调试、早期界面和说明 |
-| `电脑抽奖/电脑抽奖` | Python电脑抽奖与串口屏调试工具，含启动脚本、依赖清单 |
-| `eye-input-test` | IN15/IN16输入诊断 |
-| `lamp-3x3-test` | 九宫格灯板独立测试 |
-| `display-lamp-test` | 九位数码板＋九宫格灯板级联测试 |
-| `long-eye-lamp-test` | 长光眼灯板独立测试 |
-| `打包` | 两路奖励光眼和屏幕随机抽奖测试的完整工程目录 |
-| `硬件工程`、`说明书` | 所用板卡工程和接线说明 |
-| `tools` | 工程生成、文档和打包脚本 |
+| `finall-boom/screen-test` | 正式配套的15图HMI/TFT及显示源码，目录名需保留 |
+| `finall-boom/制包工具` | 编译、登记、制包和验证脚本源码 |
+| `finall-boom/爆破玩家生产升级工具.cmd` | 统一操作入口，空板选1，后续通用升级选2 |
+| `finall-boom/05_编译全部最终固件.cmd` | 编译全部正式固件 |
+| `finall-boom/Release/最终固件` | 已生成的直烧、A/B和Boot固件 |
+| `硬件工程` | 当前使用的主板及灯板、光眼板电路工程 |
+| `说明书/爆破玩家硬件接口说明书.docx` | 当前接线对照表 |
 
-## 使用
+打开 `finall-boom/game/Projects/MDK-ARM/boom_gd32f407.uvprojx` 可编译直烧版；
+普通生产升级使用同目录的 `boom_gd32f407_no_lock_iap.uvprojx` 或 `boom_gd32f407_iap.uvprojx`，由工具处理A/B版本。
+编译环境为Keil ARM Compiler 5，制包依赖见 `finall-boom/制包工具/requirements.txt`。
 
-用Keil ARM Compiler 5打开对应 `.uvprojx`。最终直烧工程为
-`finall-boom/game/Projects/MDK-ARM/boom_gd32f407.uvprojx`。
-全部最终固件可通过 `finall-boom/05_编译全部最终固件.cmd` 编译。
+厂家私钥、真实设备密钥、身份资料及实机升级卡不上传；GitHub中产品表为空模板。
+在授权的制包电脑上恢复原生产资料后才能为原机器签发升级包。
+屏幕使用淘晶驰USART HMI打开HMI，下载TFT；屏幕与主板升级为两个独立步骤。
 
-屏幕使用淘晶驰USART HMI编辑 `.HMI`，下载 `.tft` 到屏幕；运行512000、8N1。
-编辑器安装包不在原工程目录中，本分支包含现有Python屏幕工具及HMI/TFT。
-电脑调试工具运行前安装其 `requirements.txt` 中的依赖。
-
-正式光眼IN18～IN26对应1～9，幸运光眼IN15/IN16；上下灯板和数码板接线见说明书。
-直烧文件从0x08000000启动；已有Bootloader的设备应使用配套A/B升级流程。
-
-## 生产资料
-
-此分支不包含厂家私钥、设备密钥、真实设备登记、身份文件、实机初始化卡或加密升级卡。
-产品表仅提供空模板。现有Boot公钥及格式保留，以保证源码可核对；生产签名必须由原授权方使用本地保管的密钥执行。
-不要删除公钥后直接换钥给已出货机器升级。
-
-历史备份、IDE个人状态和编译中间文件未收录。主板与屏幕工程的原相对目录关系保留。
+本次整理已移除旧v1副本、独立测试工程、开发电脑调试工具和历史玩法文档；本地原始资料保留。
