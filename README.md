@@ -1,5 +1,7 @@
 # mianshi / joker
 
+[硬件资料 · 嘉立创 EDA 工程与 8 页原理图](hardware/README.md)
+
 元气小丑 GD32 工程归档。仓库目标分支为 `joker`。
 
 [工作人员必读 · 空板首烧、量产与 TF 升级](finall-joker/README.md) ｜ [验收表模板](finall-joker/生产升级验收记录.csv)
