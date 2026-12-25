@@ -14,5 +14,6 @@ Build with `build.ps1` after setting:
 - `ANIMALRACE_UPDATER_KEY_ALIAS`
 - `ANIMALRACE_UPDATER_KEY_PASSWORD`
 
-Keystores, passwords, APK outputs, and device-specific package files are
-intentionally excluded from the repository.
+The [cabinet setup guide](../docs/从空板到整机验收.md) links the designated signed
+release APKs. Keystores, passwords, generated build outputs, and
+device-specific package files are intentionally excluded from the repository.

@@ -2,6 +2,12 @@
 
 Standalone updater for the RK3128 Android board.
 
+- [Download the signed updater APK](release/AnimalRaceUpdater_12140001.apk?raw=true)
+- [Cabinet setup and boot autostart](../../docs/从空板到整机验收.md)
+
+For a local release build, use `build.ps1` with JDK 8, the Android SDK and the
+Gradle launcher. See [signing environment variables](../README.md).
+
 ## USB package names
 
 The first matching APK is processed:

@@ -24,9 +24,10 @@ The part ends at `0x08080000` (512 KiB). Do not reuse the original Joker
 
 Build `Projects/MDK-ARM/GD_BOOT_SECURE.uvprojx` with ARM Compiler 5.06.
 
-The bootloader reads only the signed MCU A/B update from the TF card. Android
-APK installation is handled separately through the Android board USB port.
-USART2 PB10/PB11 remains dedicated to normal game communication at 115200.
+The bootloader accepts signed MCU A/B updates from TF or from the standalone
+Android updater via USART2 (PB10/PB11 at 115200). The same serial port carries
+game communication when the application is running. Android APK installation
+is handled by the updater on the Android board, not by the bootloader.
 
-See the repository-level `README.md` for provisioning, packaging and TF-card
-layout instructions.
+See the [cabinet setup guide](../../docs/从空板到整机验收.md) for provisioning,
+packaging and TF-card layout instructions.
