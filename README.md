@@ -1,5 +1,7 @@
 # 元气小丑｜反段码小丑
 
+[硬件资料 · 嘉立创 EDA 工程与 8 页原理图](hardware/README.md)
+
 反段码机器使用 [sig-joker](sig-joker/) 工程。空板运行「初始化反段码空板.cmd」，成品升级运行「Build_SIG_Upgrade.cmd」。只使用 SIG_FUAH 或 SIG_NO_FUAH 的 IAP 包。普通段码工程请查看独立的 joker 分支。
 
 ## 音频素材
