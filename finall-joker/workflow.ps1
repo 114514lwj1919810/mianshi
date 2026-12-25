@@ -9,7 +9,10 @@ $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $gameProjectRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $root))
-$musicRoot = Join-Path $gameProjectRoot 'music\1'
+$musicRoot = Join-Path (Split-Path -Parent $root) 'music\1'
+if (-not (Test-Path -LiteralPath $musicRoot -PathType Container)) {
+    $musicRoot = Join-Path $gameProjectRoot 'music\1'
+}
 
 function Find-WorkflowFile([string]$name) {
     $match = Get-ChildItem -LiteralPath $root -Recurse -File -Filter $name | Select-Object -First 1
