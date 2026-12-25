@@ -1,4 +1,10 @@
 # AnimalRace / RunHorse
+## 换电脑时如何找到 Keil
+
+保留构建脚本旁的 FindKeil.ps1。脚本优先使用指定的 KEIL_UV4，然后检查 PATH、MDK 注册表和本地固定盘的常用安装目录（例如 D:\Keil_v5）。自定义安装或存在多个版本时，在 Windows 用户环境变量中新建 KEIL_UV4，值填实际 UV4.exe 完整路径，例如 D:\Tools\Keil\UV4\UV4.exe，不加引号。关闭并重新打开生产工具。
+
+仍需安装项目指定的 ARM 编译器和芯片包。导出 BIN 使用当前编译器的 fromelf。换电脑后先编译并核对日志及新 BIN 时间，再制包。
+
 
 GD32F407VET6 与 Android Unity 组成的嵌入式赛跑系统。GD32 负责输入采集、权威状态、计算、持久化和外设控制；Android Unity 负责串口接入、交互界面和动画表现。
 

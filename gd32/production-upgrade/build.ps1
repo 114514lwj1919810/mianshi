@@ -1,10 +1,11 @@
 param(
     [ValidateSet('apps','boot')][string]$Kind = 'apps',
     [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot),
-    [string]$KeilPath = 'C:\Keil_v5\UV4\UV4.exe'
+    [string]$KeilPath = ''
 )
 $ErrorActionPreference = 'Stop'
-if ($env:KEIL_UV4) { $KeilPath = $env:KEIL_UV4 }
+. "$PSScriptRoot\FindKeil.ps1"
+$KeilPath = Resolve-ProductionKeil $KeilPath
 if (!(Test-Path -LiteralPath $KeilPath)) { throw "Keil not found: $KeilPath" }
 $slots = if ($Kind -eq 'apps') { @('A','B') } else { @('DEV') }
 $logs = Join-Path $ProjectRoot 'ProductionBuildLogs'
