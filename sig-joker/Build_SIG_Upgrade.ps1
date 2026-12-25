@@ -5,7 +5,8 @@ $jokerRoot = Split-Path -Parent $projectRoot
 $finalRoot = Join-Path $jokerRoot "finall-joker"
 $toolRoot = Join-Path $finalRoot "制包工具"
 $releaseRoot = Join-Path $finalRoot "Release\通用升级包"
-$keil = "C:\Keil_v5\UV4\UV4.exe"
+. "$toolRoot\FindKeil.ps1"
+$keil = Resolve-ProductionKeil
 
 if (-not (Test-Path -LiteralPath $keil)) {
     throw "找不到 Keil：$keil"

@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$uv4 = 'C:\Keil_v5\UV4\UV4.exe'
+. "$PSScriptRoot\FindKeil.ps1"
+$uv4 = Resolve-ProductionKeil
 $project = Join-Path $root 'bootloader\Projects\MDK-ARM\GD_BOOT_SECURE.uvprojx'
 $logDir = Join-Path $root 'bootloader\Output'
 
