@@ -2,6 +2,8 @@
 
 元气小丑 GD32 工程归档。仓库目标分支为 `joker`。
 
+[工作人员必读 · 空板首烧、量产与 TF 升级](finall-joker/README.md) ｜ [验收表模板](finall-joker/生产升级验收记录.csv)
+
 ## 目录
 
 - `handheld/Project.uvprojx` 为 STM32F103 手持端工程。配套本分支的 GD32 主板，支持 P1～P15、C1～C8 和 32 像素高的数值显示。旧版无线设置、查账命令不兼容，需同步更新两端。
