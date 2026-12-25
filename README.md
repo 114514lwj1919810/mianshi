@@ -1,6 +1,10 @@
-# mianshi / joker
+# 元气小丑｜反段码小丑
 
-元气小丑 GD32 工程归档。仓库目标分支为 `joker`。
+反段码机器使用 [sig-joker](sig-joker/) 工程。空板运行「初始化反段码空板.cmd」，成品升级运行「Build_SIG_Upgrade.cmd」。只使用 SIG_FUAH 或 SIG_NO_FUAH 的 IAP 包。保留的 joker-v1 是普通段码工程，请勿混刷。
+
+## 音频素材
+
+[查看 52 个 MP3 及写入步骤](music/README.md)。下载整个分支，保持 music 与 finall-joker 并列。运行 finall-joker 下的「元气小丑生产升级工具.cmd」，选择 8 写入触发音效及插播（50 个），选择 9 写入背景音乐（2 个）。无需输入源路径。确认后目标盘会被清空，务必核对盘符。该工具的普通版制包菜单不用于反段码固件。
 
 ## 目录
 
@@ -14,7 +18,7 @@
 
 ## Keil 工程
 
-主工程：
+普通段码参考工程：
 
 ```text
 joker-v1/Projects/MDK-ARM/joker_gd32f407.uvprojx
