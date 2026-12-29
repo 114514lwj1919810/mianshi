@@ -1,4 +1,8 @@
 # mianshi / joker
+
+**已有生产线先看 [签名密钥导入说明](Signing/README.md)**。本分支附加密私钥和公钥。请先恢复原产品表并导入密钥，跳过空表初始化和新密钥生成。
+运行 finall-joker/元气小丑生产升级工具.cmd，选 2 制通用包，再选 5 验包。
+
 ## 换电脑时如何找到 Keil
 
 保留构建脚本旁的 FindKeil.ps1。脚本优先使用指定的 KEIL_UV4，然后检查 PATH、MDK 注册表和本地固定盘的常用安装目录（例如 D:\Keil_v5）。自定义安装或存在多个版本时，在 Windows 用户环境变量中新建 KEIL_UV4，值填实际 UV4.exe 完整路径，例如 D:\Tools\Keil\UV4\UV4.exe，不加引号。关闭并重新打开生产工具。
@@ -22,7 +26,7 @@
 - `finall-joker/bootloader/`：GD32 安全 A/B Bootloader 工程。
 - `finall-joker/制包工具/`：Python 与 PowerShell 生产、登记、签名、加密、验证和通用升级卡制作工具。
 - `finall-joker/*.cmd`、`workflow.ps1`：生产升级入口脚本。
-- `finall-joker/产品表/`：只保留产品型号和空白模板；真实设备表、身份文件及厂家私钥不进入 Git。
+- `finall-joker/产品表/`：只保留产品型号和空白模板；真实设备表、身份文件及厂家明文私钥不进入 Git。
 
 ## Keil 工程
 
@@ -61,7 +65,7 @@ finall-joker/bootloader/Projects/MDK-ARM/GD_BOOT_SECURE.uvprojx
 
 本仓库故意不包含：
 
-- 厂家 Ed25519 私钥；
+- 厂家 Ed25519 明文私钥；
 - 每台机器的 `device_key`、UID 产品表；
 - `IDENTITY.SEC`、`DEVICES.SEC`、`UPDATE.SEC`；
 - 已生成的加密固件包和新板初始化包；

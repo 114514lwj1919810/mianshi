@@ -60,3 +60,5 @@ desktop.ini
 # Local manuals and desktop test executables
 joker-v1/Docs/*.docx
 handheld/Tests/*.exe
+
+manufacturer_ed25519_private.pem
