@@ -19,3 +19,5 @@ __pycache__/
 **/Release/新板初始化/
 **/Release/通用升级包/
 **/manufacturer_ed25519_private*
+
+manufacturer_ed25519_private.pem
