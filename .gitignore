@@ -65,3 +65,5 @@ local.properties
 *.tmp
 Thumbs.db
 .DS_Store
+
+manufacturer_ed25519_private.pem

@@ -1,4 +1,8 @@
 # AnimalRace / RunHorse
+
+**已有生产线先看 [签名密钥导入说明](Signing/README.md)**。本分支附加密私钥和公钥。请先恢复原产品表并导入密钥，跳过空表初始化和新密钥生成。
+按 docs/从空板到整机验收.md 的工作目录运行 python $tool package 和 python $tool verify。
+
 ## 换电脑时如何找到 Keil
 
 保留构建脚本旁的 FindKeil.ps1。脚本优先使用指定的 KEIL_UV4，然后检查 PATH、MDK 注册表和本地固定盘的常用安装目录（例如 D:\Keil_v5）。自定义安装或存在多个版本时，在 Windows 用户环境变量中新建 KEIL_UV4，值填实际 UV4.exe 完整路径，例如 D:\Tools\Keil\UV4\UV4.exe，不加引号。关闭并重新打开生产工具。
